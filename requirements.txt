@@ -1,0 +1,14 @@
+# Core (Fase 1) - captura, editor, bandeja y atajos globales.
+# Compatible con Python 3.10 - 3.12.
+PyQt6>=6.6,<7
+mss>=9.0
+opencv-python>=4.9
+numpy>=1.26,<3
+Pillow>=10.2
+pynput>=1.7.6
+pystray>=0.19.5
+
+# Dependencias opcionales (IA):
+#   pip install -r requirements-ai.txt
+#   pip install -r requirements-ocr.txt       (Python 3.10/3.11)
+#   pip install -r requirements-vision.txt
