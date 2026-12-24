@@ -1,32 +1,21 @@
-"""
-Qt image helpers.
-"""
+"""Conversión entre arrays BGR de numpy y QImage."""
 
-import cv2
 import numpy as np
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QImage
 
 
-def numpy_to_qimage(image):
-    """Convert a BGR / BGRA / grayscale numpy array into a *copied* QImage."""
-    if image is None:
-        return QImage()
-    if image.ndim == 2:
-        array = np.ascontiguousarray(image)
-        h, w = array.shape
-        return QImage(array.data, w, h, w, QImage.Format.Format_Grayscale8).copy()
-
-    if image.shape[2] == 4:
-        array = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA))
-        h, w, ch = array.shape
-        return QImage(array.data, w, h, ch * w,
-                      QImage.Format.Format_RGBA8888).copy()
-
-    array = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-    h, w, ch = array.shape
-    return QImage(array.data, w, h, ch * w,
-                  QImage.Format.Format_RGB888).copy()
+def to_qimage(image):
+    """BGR -> QImage (con copia propia de los datos)."""
+    data = np.ascontiguousarray(image)
+    h, w = data.shape[:2]
+    return QImage(data.data, w, h, 3 * w, QImage.Format.Format_BGR888).copy()
 
 
-def numpy_to_qpixmap(image):
-    return QPixmap.fromImage(numpy_to_qimage(image))
+def to_array(qimage):
+    """QImage -> BGR."""
+    converted = qimage.convertToFormat(QImage.Format.Format_BGR888)
+    w, h, stride = converted.width(), converted.height(), converted.bytesPerLine()
+    buffer = converted.constBits()
+    buffer.setsize(converted.sizeInBytes())
+    rows = np.frombuffer(buffer, dtype=np.uint8).reshape(h, stride)
+    return rows[:, :w * 3].reshape(h, w, 3).copy()

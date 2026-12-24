@@ -1,326 +1,656 @@
-"""
-Image Canvas Widget
-===================
-Professional image viewer with zoom, pan and image-space mouse signals.
+"""Lienzo del editor: zoom, desplazamiento, herramientas y selección."""
 
-The canvas is based on ``QGraphicsView`` instead of a plain ``QWidget`` so
-scrolling, zooming and coordinate mapping are handled natively.  The public
-signal API is deliberately kept compatible with the previous canvas:
-``mouse_pressed`` / ``mouse_moved`` / ``mouse_released`` emit ``QPoint`` in
-image coordinates.
-"""
-
-from PyQt6.QtCore import QPoint, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QImage, QPainter, QPixmap
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QUndoStack,
+)
 from PyQt6.QtWidgets import (
-    QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
+    QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QPlainTextEdit,
 )
 
-from config import ZOOM_DEFAULT, ZOOM_FIT_PADDING, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP
-from ui.qt_utils import numpy_to_qimage
+from config import MAX_UNDO, MIN_CROP, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP
+from core import capture, imaging
+from ui.commands import AddItem, EditItem, RemoveItem, ReplaceBase
+from ui.items import BOXES, CENSORS, SEGMENTS, Annotation, text_font
+from ui.qt_utils import to_array, to_qimage
+from ui.theme import theme
+
+DRAG_TOOLS = SEGMENTS | BOXES | {"pen"}
+HANDLE_PX = 9
 
 
-class ImageCanvas(QGraphicsView):
-    """Zoomable/pannable image viewer with image-space mouse signals."""
+class TextEditor(QPlainTextEdit):
+    """Edición de texto en el propio lienzo. Enter confirma, Mayús+Enter salta."""
 
-    mouse_pressed = pyqtSignal(QPoint)
-    mouse_moved = pyqtSignal(QPoint)
-    mouse_released = pyqtSignal(QPoint)
+    done = pyqtSignal(bool)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape:
+            self.done.emit(False)
+        elif (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+              and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            self.done.emit(True)
+        else:
+            super().keyPressEvent(event)
+
+    def event(self, event):
+        # Evita que Esc, Supr o las letras activen atajos de la ventana.
+        if event.type() == QEvent.Type.ShortcutOverride:
+            event.accept()
+            return True
+        return super().event(event)
+
+    def focusOutEvent(self, event):  # noqa: N802
+        super().focusOutEvent(event)
+        if event.reason() != Qt.FocusReason.PopupFocusReason:
+            self.done.emit(True)
+
+
+class Canvas(QGraphicsView):
     zoom_changed = pyqtSignal(float)
+    cursor_moved = pyqtSignal(int, int)
+    selection_changed = pyqtSignal(object)
+    color_picked = pyqtSignal(str)
+    region_selected = pyqtSignal(object)       # (x1, y1, x2, y2) para OCR
+    crop_pending = pyqtSignal(bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, image, parent=None):
         super().__init__(parent)
+        scene = QGraphicsScene(self)
+        self.setScene(scene)
+        self._background = QGraphicsPixmapItem()
+        self._background.setZValue(0)
+        scene.addItem(self._background)
 
-        self._scene = QGraphicsScene(self)
-        self.setScene(self._scene)
-        self._pixmap_item = QGraphicsPixmapItem()
-        self._pixmap_item.setTransformationMode(
-            Qt.TransformationMode.SmoothTransformation)
-        self._scene.addItem(self._pixmap_item)
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.setUndoLimit(MAX_UNDO)
+        self.undo_stack.indexChanged.connect(self._after_history)
 
-        self._zoom_level = ZOOM_DEFAULT
-        self._cursor = Qt.CursorShape.CrossCursor
-        self._drawing = False
-        self._panning = False
-        self._pan_start = None
-        self._space_pressed = False
-        self._has_image = False
+        self.base = None
+        self.base_version = 0
+        self.items_list = []
+        self.selected = None
+        self.tool = "arrow"
+        self.style = {"color": "#ff3b30", "width": 4, "filled": False,
+                      "font_size": 24}
+        self.lasso = False
+        self.text_boxes = []            # resaltado de OCR; nunca se exporta
 
-        self.setRenderHints(
-            QPainter.RenderHint.Antialiasing
-            | QPainter.RenderHint.SmoothPixmapTransform)
+        self._mode = None               # draw | move | handle | pan | stroke | region
+        self._origin = None
+        self._draft = None
+        self._before = None
+        self._handle = -1
+        self._stroke = []
+        self._region = None
+        self._crop = None
+        self._space = False
+        self._fit_mode = True
+        self._editor = None
+        self._editing_item = None
+
+        self.setRenderHints(QPainter.RenderHint.Antialiasing
+                            | QPainter.RenderHint.SmoothPixmapTransform)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setTransformationAnchor(
             QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.setDragMode(QGraphicsView.DragMode.NoDrag)
-        self.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setBackgroundBrush(QColor("#1e272e"))
-        self.setFrameShape(QGraphicsView.Shape.NoFrame)
-        self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(self._cursor)
-        self.setMinimumSize(320, 240)
+        self.set_base(image)
+        self.set_tool("arrow")
 
-    # ------------------------------------------------------------------
-    # Image management
-    # ------------------------------------------------------------------
-    def set_image(self, image):
-        """Set a numpy (BGR/BGRA/gray), QImage or QPixmap image."""
-        if isinstance(image, QPixmap):
-            pixmap = image
-        elif isinstance(image, QImage):
-            pixmap = QPixmap.fromImage(image)
-        elif image is not None:
-            pixmap = QPixmap.fromImage(numpy_to_qimage(image))
+    # -- documento -----------------------------------------------------
+    def set_base(self, image, shift=(0, 0)):
+        resized = self.base is None or self.base.shape != image.shape
+        self.base = image
+        self.base_version += 1
+        self._background.setPixmap(QPixmap.fromImage(to_qimage(image)))
+        h, w = image.shape[:2]
+        self.scene().setSceneRect(QRectF(0, 0, w, h))
+        if shift != (0, 0):
+            for item in self.items_list:
+                item.translate(*shift)
+        self.text_boxes = []
+        if resized:
+            self.fit()
+        self.viewport().update()
+
+    def source(self):
+        return self.base, self.base_version
+
+    def attach(self, item):
+        if item not in self.items_list:
+            self.items_list.append(item)
+            self.scene().addItem(item)
+        self.items_changed()
+
+    def detach(self, item):
+        if item in self.items_list:
+            self.items_list.remove(item)
+            self.scene().removeItem(item)
+        if self.selected is item:
+            self.select(None)
+        self.items_changed()
+
+    def items_changed(self):
+        self.viewport().update()
+
+    def _after_history(self, _index):
+        self.selection_changed.emit(self.selected)
+        self.viewport().update()
+
+    def censored_image(self):
+        """Captura solo con las censuras: lo que OCR y análisis pueden leer."""
+        hidden = [i for i in self.items_list if i.kind not in CENSORS]
+        for item in hidden:
+            item.hide()
+        try:
+            return self.render_image()
+        finally:
+            for item in hidden:
+                item.show()
+
+    def render_image(self):
+        """Imagen final (BGR) con las anotaciones; sin tiradores ni resaltados."""
+        self.commit_text()
+        h, w = self.base.shape[:2]
+        output = QImage(w, h, QImage.Format.Format_RGB32)
+        output.fill(QColor("#000000"))
+        painter = QPainter(output)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.scene().render(painter, QRectF(0, 0, w, h), QRectF(0, 0, w, h))
+        painter.end()
+        return to_array(output)
+
+    def next_step_number(self):
+        return max((i.data["number"] for i in self.items_list
+                    if i.kind == "step"), default=0) + 1
+
+    # -- herramientas y selección --------------------------------------
+    def set_tool(self, tool):
+        self.commit_text()
+        self.cancel_crop()
+        self.tool = tool
+        if tool != "select":
+            self.select(None)
+        self._apply_cursor()
+
+    def _apply_cursor(self):
+        if self._space:
+            shape = Qt.CursorShape.OpenHandCursor
+        elif self.tool == "select":
+            shape = Qt.CursorShape.ArrowCursor
+        elif self.tool == "text":
+            shape = Qt.CursorShape.IBeamCursor
         else:
-            pixmap = QPixmap()
+            shape = Qt.CursorShape.CrossCursor
+        self.viewport().setCursor(shape)
 
-        if pixmap.isNull():
-            self._pixmap_item.setPixmap(QPixmap())
-            self._scene.setSceneRect(QRectF())
-            self._has_image = False
-            self._zoom_level = ZOOM_DEFAULT
-            self.update()
+    def select(self, item):
+        if item is not self.selected:
+            self.selected = item
+            self.selection_changed.emit(item)
+        self.viewport().update()
+
+    def apply_style(self, **changes):
+        """Cambia el estilo activo y, si hay selección, el del objeto."""
+        self.style.update(changes)
+        item = self.selected
+        if item is None:
             return
+        changes = {k: v for k, v in changes.items() if k in item.data}
+        if not changes or all(item.data[k] == v for k, v in changes.items()):
+            return
+        before = item.state()
+        after = {**item.state(), **changes}
+        self.undo_stack.push(EditItem(self, item, before, after,
+                                      merge_key="style-" + "".join(changes)))
 
-        old_size = self._image_size()
-        self._pixmap_item.setPixmap(pixmap)
-        self._scene.setSceneRect(QRectF(pixmap.rect()))
-        self._has_image = True
-        new_size = (pixmap.width(), pixmap.height())
-        if not old_size or old_size != new_size:
-            self.fit_to_window()
-        else:
+    def delete_selected(self):
+        if self.selected is not None:
+            self.undo_stack.push(RemoveItem(self, self.selected))
+
+    def duplicate_selected(self):
+        item = self.selected
+        if item is None:
+            return
+        data = item.state()
+        data["points"] = [(x + 16, y + 16) for x, y in data["points"]]
+        if item.kind == "step":
+            data["number"] = self.next_step_number()
+        clone = Annotation(item.kind, data, self.source)
+        self.undo_stack.push(AddItem(self, clone, "Duplicar"))
+        self.select(clone)
+
+    def nudge(self, dx, dy):
+        item = self.selected
+        if item is None:
+            return False
+        before = item.state()
+        after = item.state()
+        after["points"] = [(x + dx, y + dy) for x, y in after["points"]]
+        self.undo_stack.push(EditItem(self, item, before, after, "nudge"))
+        return True
+
+    def item_at(self, point):
+        for item in sorted(self.items_list, key=lambda i: i.zValue())[::-1]:
+            if item.shape().contains(point):
+                return item
+        return None
+
+    def _handle_at(self, point, handles):
+        reach = HANDLE_PX / self.transform().m11()
+        for index, handle in enumerate(handles):
+            if (abs(handle.x() - point.x()) <= reach
+                    and abs(handle.y() - point.y()) <= reach):
+                return index
+        return -1
+
+    # -- recorte -------------------------------------------------------
+    def cancel_crop(self):
+        if self._crop is not None:
+            self._crop = None
+            self.crop_pending.emit(False)
             self.viewport().update()
 
-    def display_image(self, image):
-        """Display an image, fitting it to the window when it changes size."""
-        self.set_image(image)
+    def set_crop(self, rect):
+        rect = rect.normalized() & self.scene().sceneRect()
+        valid = rect.width() >= MIN_CROP and rect.height() >= MIN_CROP
+        self._crop = rect if valid else None
+        self.crop_pending.emit(valid)
+        self.viewport().update()
 
-    def refresh_image(self, image):
-        """Refresh the image, preserving zoom unless the dimensions changed."""
-        self.set_image(image)
-
-    def image(self):
-        """Return the current image as a QImage (may be null)."""
-        pixmap = self._pixmap_item.pixmap()
-        if pixmap.isNull():
-            return QImage()
-        return pixmap.toImage()
-
-    def _image_size(self):
-        pixmap = self._pixmap_item.pixmap()
-        if pixmap.isNull():
-            return None
-        return (pixmap.width(), pixmap.height())
-
-    def get_image_size(self):
-        return self._image_size() or (0, 0)
-
-    def set_tool_cursor(self, cursor):
-        """Set the cursor.  Accepts a Qt cursor or a short string."""
-        if isinstance(cursor, str):
-            cursor = {
-                "cross": Qt.CursorShape.CrossCursor,
-                "ibeam": Qt.CursorShape.IBeamCursor,
-                "hand": Qt.CursorShape.OpenHandCursor,
-                "arrow": Qt.CursorShape.ArrowCursor,
-            }.get(cursor, Qt.CursorShape.CrossCursor)
-        self._cursor = cursor
-        if not self._panning and not self._space_pressed:
-            self.setCursor(cursor)
-
-    # ------------------------------------------------------------------
-    # Zoom / pan
-    # ------------------------------------------------------------------
-    def _update_zoom(self):
-        self._zoom_level = self.transform().m11()
-        self.zoom_changed.emit(self._zoom_level)
-
-    def zoom_in(self):
-        if not self._has_image:
+    def apply_crop(self):
+        if self._crop is None:
             return
-        if self._zoom_level * ZOOM_STEP <= ZOOM_MAX:
-            self.scale(ZOOM_STEP, ZOOM_STEP)
-            self._update_zoom()
+        r = self._crop.toAlignedRect()
+        result = capture.crop(self.base, r.left(), r.top(),
+                              r.left() + r.width(), r.top() + r.height())
+        offset = (max(0, r.left()), max(0, r.top()))
+        self._crop = None
+        self.crop_pending.emit(False)
+        if result is not None:
+            self.undo_stack.push(ReplaceBase(self, result, offset, "Recortar"))
+            self.fit()
 
-    def zoom_out(self):
-        if not self._has_image:
+    def _crop_handles(self):
+        if self._crop is None:
+            return []
+        r = self._crop
+        return [r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()]
+
+    # -- texto ---------------------------------------------------------
+    def begin_text(self, point, item=None):
+        self.commit_text()
+        data = item.data if item else {**self.style, "text": ""}
+        anchor = item.points()[0] if item else point
+        editor = TextEditor(self.viewport())
+        editor.setPlainText(data["text"])
+        font = text_font(data["font_size"] * self.transform().m11())
+        editor.setFont(font)
+        editor.setStyleSheet(
+            f"QPlainTextEdit {{ background: rgba(20,22,28,215); color: white;"
+            f" font-size: {font.pixelSize()}px; border: 1px solid #5b8cff; }}")
+        where = self.mapFromScene(anchor)
+        editor.move(where)
+        editor.resize(max(220, min(520, self.viewport().width() - where.x())),
+                      max(70, int(font.pixelSize() * 3)))
+        editor.done.connect(self.commit_text)
+        self._editor, self._editing_item = editor, item
+        self._text_anchor = anchor
+        if item:
+            item.hide()
+        editor.show()
+        editor.setFocus()
+
+    def commit_text(self, accept=True):
+        editor, item = self._editor, self._editing_item
+        if editor is None:
             return
-        if self._zoom_level / ZOOM_STEP >= ZOOM_MIN:
-            self.scale(1.0 / ZOOM_STEP, 1.0 / ZOOM_STEP)
-            self._update_zoom()
+        self._editor = self._editing_item = None
+        text = editor.toPlainText().rstrip()
+        editor.hide()
+        editor.deleteLater()
+        if item:
+            item.show()
+            if accept and not text.strip():
+                self.undo_stack.push(RemoveItem(self, item))
+            elif accept and text != item.data["text"]:
+                self.undo_stack.push(EditItem(
+                    self, item, item.state(), {**item.state(), "text": text}))
+        elif accept and text.strip():
+            data = {"points": [(self._text_anchor.x(), self._text_anchor.y())],
+                    "text": text, **self.style}
+            new = Annotation("text", data, self.source)
+            self.undo_stack.push(AddItem(self, new, "Texto"))
+            self.select(new)
+        self.setFocus()
 
-    def reset_zoom(self):
-        self.resetTransform()
-        self._zoom_level = ZOOM_DEFAULT
-        if self._has_image:
-            self.centerOn(self._pixmap_item)
-        self.zoom_changed.emit(self._zoom_level)
-
-    def fit_to_window(self):
-        if not self._has_image:
-            return
-        pad = ZOOM_FIT_PADDING
-        rect = QRectF(self._pixmap_item.pixmap().rect()).adjusted(
-            -pad, -pad, pad, pad)
-        self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
-        self._update_zoom()
-
-    def get_zoom_level(self):
-        return self._zoom_level
-
-    def get_zoom_percentage(self):
-        return f"{self._zoom_level * 100:.0f}%"
-
-    # ------------------------------------------------------------------
-    # Coordinate mapping
-    # ------------------------------------------------------------------
-    def image_pos(self, widget_pos, clamp=False):
-        """Map widget coordinates to image pixel coordinates."""
-        if not self._has_image:
-            return None
-        scene_pos = self.mapToScene(widget_pos)
-        x, y = scene_pos.x(), scene_pos.y()
-        width, height = self.get_image_size()
-        inside = 0 <= x < width and 0 <= y < height
-        if not inside and not clamp:
-            return None
-        x = min(max(x, 0), width - 1)
-        y = min(max(y, 0), height - 1)
-        return QPoint(int(x), int(y))
-
-    # Backwards-compatible aliases
-    def map_to_image(self, widget_pos):
-        return self.image_pos(widget_pos, clamp=False)
-
-    def map_from_image(self, image_pos):
-        point = QPoint(int(image_pos[0]), int(image_pos[1]))
-        return self.mapFromScene(point)
-
-    # ------------------------------------------------------------------
-    # Events
-    # ------------------------------------------------------------------
-    def wheelEvent(self, event):  # noqa: N802
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if event.angleDelta().y() > 0:
-                self.zoom_in()
-            else:
-                self.zoom_out()
-            event.accept()
-            return
-        super().wheelEvent(event)
-
+    # -- ratón ---------------------------------------------------------
     def mousePressEvent(self, event):  # noqa: N802
         button = event.button()
         if button == Qt.MouseButton.MiddleButton or (
-                self._space_pressed
-                and button == Qt.MouseButton.LeftButton):
-            self._panning = True
-            self._pan_start = event.position().toPoint()
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            event.accept()
+                self._space and button == Qt.MouseButton.LeftButton):
+            self._mode = "pan"
+            self._origin = event.position()
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             return
-
-        if button == Qt.MouseButton.LeftButton:
-            pos = self.image_pos(event.position().toPoint())
-            if pos is not None:
-                self._drawing = True
-                self.mouse_pressed.emit(pos)
-            event.accept()
+        if button != Qt.MouseButton.LeftButton:
             return
+        if self._editor is not None:
+            self.commit_text()
+            return
+        self.setFocus()
+        self.press(self.mapToScene(event.position().toPoint()))
 
-        super().mousePressEvent(event)
+    def press(self, point):
+        self._origin = point
+        self.text_boxes = []
+        inside = self.scene().sceneRect().contains(point)
+
+        if self.selected is not None:
+            self._handle = self._handle_at(point, self.selected.handles())
+            if self._handle >= 0:
+                self._mode, self._before = "handle", self.selected.state()
+                return
+
+        if self.tool == "select":
+            item = self.item_at(point)
+            self.select(item)
+            if item:
+                self._mode, self._before = "move", item.state()
+        elif self.tool == "crop":
+            index = self._handle_at(point, self._crop_handles())
+            if index >= 0:
+                self._origin = self._crop_handles()[(index + 2) % 4]
+            self._mode = "crop"
+        elif not inside:
+            return
+        elif self.tool == "text":
+            item = self.item_at(point)
+            self.begin_text(point, item if item and item.kind == "text" else None)
+        elif self.tool == "step":
+            data = {"points": [(point.x(), point.y())], **self.style,
+                    "number": self.next_step_number()}
+            item = Annotation("step", data, self.source)
+            self.undo_stack.push(AddItem(self, item, "Paso"))
+            self.select(item)
+        elif self.tool == "eyedropper":
+            b, g, r = (int(v) for v in self.base[int(point.y()), int(point.x())])
+            self.color_picked.emit(f"#{r:02x}{g:02x}{b:02x}")
+        elif self.tool == "erase":
+            self._mode, self._stroke = "stroke", [(point.x(), point.y())]
+        elif self.tool == "ocr":
+            self._mode, self._region = "region", QRectF(point, point)
+        elif self.tool in DRAG_TOOLS:
+            self.select(None)
+            data = {"points": [(point.x(), point.y())] * 2, **self.style}
+            self._draft = Annotation(self.tool, data, self.source)
+            self.scene().addItem(self._draft)
+            self._mode = "draw"
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        pos = event.position().toPoint()
-
-        if self._panning and self._pan_start is not None:
-            delta = pos - self._pan_start
-            self._pan_start = pos
-            self.horizontalScrollBar().setValue(
-                self.horizontalScrollBar().value() - delta.x())
-            self.verticalScrollBar().setValue(
-                self.verticalScrollBar().value() - delta.y())
-            event.accept()
+        if self._mode == "pan":
+            delta = event.position() - self._origin
+            self._origin = event.position()
+            for bar, step in ((self.horizontalScrollBar(), delta.x()),
+                              (self.verticalScrollBar(), delta.y())):
+                bar.setValue(bar.value() - int(step))
             return
+        point = self.mapToScene(event.position().toPoint())
+        self.cursor_moved.emit(int(point.x()), int(point.y()))
+        self.drag(point, bool(event.modifiers()
+                              & Qt.KeyboardModifier.ShiftModifier))
 
-        img_pos = self.image_pos(pos)
-        if img_pos is not None:
-            self.mouse_moved.emit(img_pos)
-        super().mouseMoveEvent(event)
+    def drag(self, point, constrain=False):
+        if self._mode is None:
+            return
+        if constrain and self._mode == "draw" and self.tool != "pen":
+            point = self._constrained(point)
+        if self._mode == "draw":
+            if self.tool == "pen":
+                points = self._draft.data["points"]
+                self._draft.update_data(points=points + [(point.x(), point.y())])
+            else:
+                self._draft.update_data(points=[
+                    (self._origin.x(), self._origin.y()), (point.x(), point.y())])
+        elif self._mode == "handle":
+            self.selected.drag_handle(self._handle, point)
+        elif self._mode == "move":
+            delta = point - self._origin
+            self.selected.update_data(points=[
+                (x + delta.x(), y + delta.y()) for x, y in self._before["points"]])
+        elif self._mode == "crop":
+            self.set_crop(QRectF(self._origin, point))
+        elif self._mode == "stroke":
+            self._stroke.append((point.x(), point.y()))
+        elif self._mode == "region":
+            self._region = QRectF(self._origin, point)
+        self.viewport().update()
+
+    def _constrained(self, point):
+        """Mayús: cuadrados/círculos perfectos y líneas cada 45°."""
+        dx, dy = point.x() - self._origin.x(), point.y() - self._origin.y()
+        side = max(abs(dx), abs(dy))
+        if self.tool in SEGMENTS:
+            if abs(dx) > 2 * abs(dy):
+                dy = 0
+            elif abs(dy) > 2 * abs(dx):
+                dx = 0
+            else:
+                dx, dy = side if dx >= 0 else -side, side if dy >= 0 else -side
+        else:
+            dx, dy = side if dx >= 0 else -side, side if dy >= 0 else -side
+        return QPointF(self._origin.x() + dx, self._origin.y() + dy)
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        button = event.button()
-        if self._panning and (
-                button == Qt.MouseButton.MiddleButton
-                or button == Qt.MouseButton.LeftButton):
-            self._panning = False
-            self._pan_start = None
-            self.setCursor(
-                Qt.CursorShape.OpenHandCursor
-                if self._space_pressed else self._cursor)
-            event.accept()
+        if self._mode == "pan":
+            self._mode = None
+            self._apply_cursor()
             return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.release()
 
-        if button == Qt.MouseButton.LeftButton and self._drawing:
-            self._drawing = False
-            pos = self.image_pos(event.position().toPoint(), clamp=True)
-            if pos is not None:
-                self.mouse_released.emit(pos)
-            event.accept()
-            return
+    def release(self):
+        mode, self._mode = self._mode, None
+        if mode == "draw":
+            draft, self._draft = self._draft, None
+            self.scene().removeItem(draft)
+            if draft.outline().width() + draft.outline().height() >= 4:
+                self.undo_stack.push(AddItem(self, draft, "Dibujar"))
+                if draft.kind != "pen":
+                    self.select(draft)
+        elif mode in ("move", "handle"):
+            after = self.selected.state()
+            if after != self._before:
+                self.undo_stack.push(
+                    EditItem(self, self.selected, self._before, after))
+        elif mode == "stroke":
+            self._erase()
+        elif mode == "region":
+            rect = self._region.normalized() & self.scene().sceneRect()
+            self._region = None
+            if rect.width() >= 8 and rect.height() >= 8:
+                self.region_selected.emit((int(rect.left()), int(rect.top()),
+                                           int(rect.right()), int(rect.bottom())))
+        self.viewport().update()
 
-        super().mouseReleaseEvent(event)
+    def _erase(self):
+        points, self._stroke = self._stroke, []
+        if self.lasso:
+            if len(points) < 3:
+                return
+            mask = imaging.lasso_mask(self.base.shape, points)
+        else:
+            mask = imaging.stroke_mask(self.base.shape, points, self.brush_size())
+        self.undo_stack.push(ReplaceBase(
+            self, imaging.inpaint(self.base, mask), text="Borrado mágico"))
 
+    def brush_size(self):
+        return self.style["width"] * 6
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        point = self.mapToScene(event.position().toPoint())
+        item = self.item_at(point)
+        if item and item.kind == "text" and self.tool in ("select", "text"):
+            self.begin_text(point, item)
+        else:
+            self.mousePressEvent(event)
+
+    # -- teclado, zoom -------------------------------------------------
     def keyPressEvent(self, event):  # noqa: N802
         key = event.key()
-        modifiers = event.modifiers()
-        if key == Qt.Key.Key_Space and not event.isAutoRepeat():
-            self._space_pressed = True
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-            event.accept()
-            return
-        if modifiers & Qt.KeyboardModifier.ControlModifier:
-            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-                self.zoom_in()
-                event.accept()
-                return
-            if key == Qt.Key.Key_Minus:
-                self.zoom_out()
-                event.accept()
-                return
-            if key == Qt.Key.Key_0:
-                self.reset_zoom()
-                event.accept()
-                return
-            if key == Qt.Key.Key_F:
-                self.fit_to_window()
-                event.accept()
-                return
-        super().keyPressEvent(event)
+        step = 10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+        moves = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
+                 Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}
+        if key == Qt.Key.Key_Space:
+            self._space = True
+            self._apply_cursor()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.apply_crop()
+        elif key in moves and self.nudge(*moves[key]):
+            pass
+        else:
+            super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event):  # noqa: N802
-        if (event.key() == Qt.Key.Key_Space
-                and not event.isAutoRepeat()):
-            self._space_pressed = False
-            if not self._panning:
-                self.setCursor(self._cursor)
-            event.accept()
-            return
+        if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
+            self._space = False
+            self._apply_cursor()
         super().keyReleaseEvent(event)
 
-    def focusOutEvent(self, event):  # noqa: N802
-        self._space_pressed = False
-        if not self._panning:
-            self.setCursor(self._cursor)
-        super().focusOutEvent(event)
+    def escape(self):
+        """Cancela lo que esté en curso. False si no había nada."""
+        if self._editor is not None:
+            self.commit_text(False)
+        elif self._crop is not None:
+            self.cancel_crop()
+        elif self.selected is not None:
+            self.select(None)
+        elif self.text_boxes:
+            self.text_boxes = []
+            self.viewport().update()
+        else:
+            return False
+        return True
 
-    def paintEvent(self, event):  # noqa: N802
-        painter = QPainter(self.viewport())
-        painter.fillRect(self.viewport().rect(), QColor("#1e272e"))
-        painter.end()
-        super().paintEvent(event)
+    def zoom(self):
+        """1.0 = un píxel de la imagen por píxel físico de pantalla."""
+        return self.transform().m11() * self.devicePixelRatioF()
+
+    def set_zoom(self, level):
+        level = max(ZOOM_MIN, min(ZOOM_MAX, level))
+        factor = level / self.zoom()
+        self.scale(factor, factor)
+        self._fit_mode = False
+        self._after_zoom()
+
+    def zoom_in(self):
+        self.set_zoom(self.zoom() * ZOOM_STEP)
+
+    def zoom_out(self):
+        self.set_zoom(self.zoom() / ZOOM_STEP)
+
+    def fit(self):
+        self.commit_text()
+        rect = self.scene().sceneRect()
+        if rect.isEmpty():
+            return
+        view = self.viewport().size()
+        real = 1.0 / self.devicePixelRatioF()
+        scale = min((view.width() - 48) / rect.width(),
+                    (view.height() - 48) / rect.height(), real)
+        scale = max(scale, ZOOM_MIN * real)
+        self.resetTransform()
+        self.scale(scale, scale)
+        self.centerOn(rect.center())
+        self._fit_mode = True
+        self._after_zoom()
+
+    def _after_zoom(self):
+        self._background.setTransformationMode(
+            Qt.TransformationMode.FastTransformation if self.zoom() >= 2
+            else Qt.TransformationMode.SmoothTransformation)
+        self.zoom_changed.emit(self.zoom())
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if self._fit_mode and self.base is not None:
+            self.fit()
+
+    def wheelEvent(self, event):  # noqa: N802
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.commit_text()
+            (self.zoom_in if event.angleDelta().y() > 0 else self.zoom_out)()
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
+    # -- pintado -------------------------------------------------------
+    def drawBackground(self, painter, rect):  # noqa: N802
+        painter.fillRect(rect, theme.color("canvas"))
+
+    def drawForeground(self, painter, rect):  # noqa: N802
+        scale = self.transform().m11()
+        accent = theme.color("accent")
+
+        def cosmetic(color, width=1.5, style=Qt.PenStyle.SolidLine):
+            pen = QPen(color, width, style)
+            pen.setCosmetic(True)
+            return pen
+
+        def square(point):
+            size = HANDLE_PX / scale
+            painter.drawRect(QRectF(point.x() - size / 2, point.y() - size / 2,
+                                    size, size))
+
+        fill = QColor(accent)
+        fill.setAlpha(60)
+        for box in self.text_boxes:
+            painter.setPen(cosmetic(accent, 1))
+            painter.setBrush(fill)
+            painter.drawRect(box)
+
+        if self.selected is not None and self._editor is None:
+            painter.setPen(cosmetic(accent, 1, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            if not self.selected.handles() or self.selected.kind == "ellipse":
+                painter.drawRect(self.selected.outline())
+            painter.setPen(cosmetic(accent))
+            painter.setBrush(QColor("#ffffff"))
+            for handle in self.selected.handles():
+                square(handle)
+
+        if self._crop is not None:
+            outside = QPainterPath()
+            outside.addRect(self.scene().sceneRect())
+            inside = QPainterPath()
+            inside.addRect(self._crop)
+            painter.fillPath(outside.subtracted(inside), QColor(0, 0, 0, 150))
+            painter.setPen(cosmetic(QColor("#ffffff")))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(self._crop)
+            painter.setBrush(QColor("#ffffff"))
+            for handle in self._crop_handles():
+                square(handle)
+
+        if self._stroke:
+            path = QPainterPath(QPointF(*self._stroke[0]))
+            for p in self._stroke[1:]:
+                path.lineTo(*p)
+            if self.lasso:
+                painter.setPen(cosmetic(accent, 2))
+            else:
+                trail = QColor(accent)
+                trail.setAlpha(110)
+                painter.setPen(QPen(trail, self.brush_size(), Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.RoundCap,
+                                    Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+
+        if self._region is not None:
+            painter.setPen(cosmetic(accent, 2, Qt.PenStyle.DashLine))
+            painter.setBrush(fill)
+            painter.drawRect(self._region.normalized())

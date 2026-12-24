@@ -1,4 +1,0 @@
-# Fase 2 (borrador inteligente con relleno) + Fase 4 (traducción)
-rembg>=2.0.56
-onnxruntime>=1.17
-deep-translator>=1.11.4

@@ -1,255 +1,311 @@
-"""
-Screen Overlay Module
-Full-virtual-desktop overlay used to select the capture area.
+"""Selección de captura: un overlay por monitor con una selección compartida.
+
+Todas las coordenadas de la sesión son píxeles físicos relativos a la imagen
+del escritorio virtual, de modo que las escalas DPI mezcladas no desplazan nada.
 """
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QColor, QFont, QGuiApplication, QPainter, QPen,
+    QColor, QCursor, QFont, QGuiApplication, QPainter, QPen, QPixmap,
 )
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QLabel, QWidget
 
-from config import (
-    MAGNIFIER_SIZE,
-    MAGNIFIER_ZOOM,
-    MIN_SELECTION_SIZE,
-    OVERLAY_DIM_ALPHA,
-    SELECTION_COLOR,
-)
-from core.capture import capture
-from ui.qt_utils import numpy_to_qpixmap
+from core import capture
+from ui.qt_utils import to_qimage
+from utils import win32
+
+ACCENT = QColor("#5b8cff")
+CLICK_SLOP = 4
+LOUPE_PIXELS = 15
+LOUPE_SIZE = 135
 
 
-class CaptureOverlay(QWidget):
-    """Borderless overlay covering every monitor.
-
-    The screenshot is grabbed *before* showing, so the overlay itself is
-    never part of the capture. The final crop is taken from that in-memory
-    screenshot (no second grab).
-    """
-
-    selection_made = pyqtSignal(object)   # numpy BGR array
+class CaptureSession(QObject):
+    captured = pyqtSignal(object)   # ndarray BGR
     cancelled = pyqtSignal()
 
-    def __init__(self):
-        super().__init__(
-            None,
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool,
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    def __init__(self, image=None, origin=(0, 0), monitors=None, windows=None):
+        super().__init__()
+        if image is None:
+            windows = win32.window_rects()
+            image, origin = capture.grab_desktop()
+            monitors = win32.monitor_rects()
+        self.image = image
+        self.pixmap = QPixmap.fromImage(to_qimage(image))
+        ox, oy = origin
+        height, width = image.shape[:2]
+        desktop = QRect(0, 0, width, height)
+
+        def local(rect):
+            left, top, right, bottom = rect
+            return QRect(left - ox, top - oy, right - left, bottom - top) & desktop
+
+        self.origin = origin
+        self.monitors = [local(m) for m in monitors or []] or [desktop]
+        self.windows = [r for r in map(local, windows or []) if not r.isEmpty()]
+        self.start = None
+        self.cursor = QPointF(-1, -1).toPoint()
+        self.overlays = []
+        self._done = False
+
+    # -- ventanas ------------------------------------------------------
+    def show(self):
+        screens = QGuiApplication.screens()
+        for index, monitor in enumerate(self.monitors):
+            # Qt 6 conserva el origen nativo de cada pantalla.
+            top_left = (monitor.x() + self.origin[0], monitor.y() + self.origin[1])
+            screen = next(
+                (s for s in screens
+                 if (s.geometry().x(), s.geometry().y()) == top_left),
+                screens[min(index, len(screens) - 1)])
+            overlay = OverlayWindow(self, monitor, screen)
+            self.overlays.append(overlay)
+            overlay.show()
+        x, y = win32.cursor_position()
+        self.move((x - self.origin[0], y - self.origin[1]))
+        for overlay in self.overlays:
+            if overlay.monitor.contains(self.cursor):
+                overlay.activateWindow()
+                overlay.setFocus()
+
+    def _update(self):
+        for overlay in self.overlays:
+            overlay.update()
+
+    def _finish(self):
+        self._done = True
+        for overlay in self.overlays:
+            overlay.hide()
+            overlay.deleteLater()
+        self.overlays = []
+
+    # -- selección -----------------------------------------------------
+    def monitor_at(self, point):
+        return next((m for m in self.monitors if m.contains(point)), self.monitors[0])
+
+    def hovered_rect(self):
+        return next((w for w in self.windows if w.contains(self.cursor)),
+                    self.monitor_at(self.cursor))
+
+    def dragging(self):
+        return (self.start is not None
+                and (self.cursor - self.start).manhattanLength() > CLICK_SLOP)
+
+    def selection(self):
+        if not self.dragging():
+            return self.hovered_rect()
+        left, right = sorted((self.start.x(), self.cursor.x()))
+        top, bottom = sorted((self.start.y(), self.cursor.y()))
+        return QRect(left, top, right - left + 1, bottom - top + 1) & QRect(
+            0, 0, self.image.shape[1], self.image.shape[0])
+
+    def move(self, point):
+        self.cursor.setX(int(point[0]))
+        self.cursor.setY(int(point[1]))
+        self._update()
+
+    def press(self, point):
+        self.move(point)
+        self.start = QPointF(*point).toPoint()
+
+    def release(self, point):
+        if self.start is None:
+            return
+        self.move(point)
+        self.take(self.selection())
+
+    def take(self, rect):
+        if self._done:
+            return
+        result = capture.crop(self.image, rect.x(), rect.y(),
+                              rect.x() + rect.width(), rect.y() + rect.height())
+        if result is None:
+            self.cancel()
+            return
+        self._finish()
+        self.captured.emit(result)
+
+    def cancel(self):
+        if not self._done:
+            self._finish()
+            self.cancelled.emit()
+
+    def color_at_cursor(self):
+        x, y = self.cursor.x(), self.cursor.y()
+        if not (0 <= x < self.image.shape[1] and 0 <= y < self.image.shape[0]):
+            return "#000000"
+        b, g, r = (int(v) for v in self.image[y, x])
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+
+class OverlayWindow(QWidget):
+    def __init__(self, session, monitor, screen):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint
+                         | Qt.WindowType.Tool)
+        self.session = session
+        self.monitor = monitor
+        self.setScreen(screen)
+        self.setGeometry(screen.geometry())
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
-        self._image, self._monitor = capture.capture_virtual_screen()
-        self._pixmap = numpy_to_qpixmap(self._image)
+    def _physical(self):
+        x, y = win32.cursor_position()
+        return (x - self.session.origin[0], y - self.session.origin[1])
 
-        screens = QGuiApplication.screens()
-        virtual = QRect()
-        for screen in screens:
-            virtual = virtual.united(screen.geometry())
-        if virtual.isEmpty():
-            virtual = QRect(
-                self._monitor["left"], self._monitor["top"],
-                self._monitor["width"], self._monitor["height"])
-        self._virtual_rect = virtual
-        self.setGeometry(virtual)
+    def _to_local(self, rect):
+        sx = self.width() / self.monitor.width()
+        sy = self.height() / self.monitor.height()
+        return QRectF((rect.x() - self.monitor.x()) * sx,
+                      (rect.y() - self.monitor.y()) * sy,
+                      rect.width() * sx, rect.height() * sy)
 
-        self._start = None
-        self._end = None
-        self._cursor_pos = None
-        self._selecting = False
-        self._finished = False
-
-    # ------------------------------------------------------------------
-    def showEvent(self, event):  # noqa: N802
-        super().showEvent(event)
-        self.raise_()
-        self.activateWindow()
-        self.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
-
-    def _scale(self):
-        w = max(1, self.width())
-        h = max(1, self.height())
-        return self._image.shape[1] / w, self._image.shape[0] / h
-
-    def _selection_rect(self):
-        if self._start is None or self._end is None:
-            return QRect()
-        return QRect(self._start, self._end).normalized().intersected(self.rect())
-
-    # ------------------------------------------------------------------
-    def paintEvent(self, event):  # noqa: N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-
-        # 1. Screenshot, fitted to the whole virtual desktop.
-        painter.drawPixmap(self.rect(), self._pixmap)
-
-        # 2. Dim everything.
-        painter.fillRect(self.rect(), QColor(0, 0, 0, OVERLAY_DIM_ALPHA))
-
-        # 3. Redraw the selected area at full brightness.
-        rect = self._selection_rect()
-        sx, sy = self._scale()
-        if not rect.isEmpty():
-            source = QRectF(rect.left() * sx, rect.top() * sy,
-                            rect.width() * sx, rect.height() * sy)
-            painter.drawPixmap(QRectF(rect), self._pixmap, source)
-
-            pen = QPen(QColor(SELECTION_COLOR), 2)
-            painter.setPen(pen)
-            painter.drawRect(rect.adjusted(0, 0, -1, -1))
-
-            self._draw_size_badge(painter, rect, source)
-
-        # 4. Help text when nothing is selected yet.
-        if self._start is None:
-            self._draw_hint(painter)
-
-        # 5. Crosshair + magnifier following the cursor.
-        if self._cursor_pos is not None and not rect.isEmpty():
-            self._draw_magnifier(painter)
-
-        painter.end()
-
-    def _draw_hint(self, painter):
-        text = "Arrastra para seleccionar  ·  Esc / clic derecho para cancelar"
-        painter.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
-        metrics = painter.fontMetrics()
-        width = metrics.horizontalAdvance(text) + 36
-        height = metrics.height() + 20
-        x = (self.width() - width) // 2
-        y = max(20, int(self.height() * 0.08))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 20, 210))
-        painter.drawRoundedRect(QRect(x, y, width, height), 10, 10)
-        painter.setPen(QColor(255, 255, 255))
-        painter.drawText(QRect(x, y, width, height),
-                         Qt.AlignmentFlag.AlignCenter, text)
-
-    def _draw_size_badge(self, painter, rect, source):
-        gx = int(round(self._monitor["left"] + source.left()))
-        gy = int(round(self._monitor["top"] + source.top()))
-        text = (f"{int(source.width())} × {int(source.height())}   "
-                f"({gx}, {gy})")
-        painter.setFont(QFont("Segoe UI", 9))
-        metrics = painter.fontMetrics()
-        width = metrics.horizontalAdvance(text) + 16
-        height = metrics.height() + 8
-
-        x = rect.left()
-        y = rect.bottom() + 8
-        if y + height > self.height():
-            y = rect.top() - height - 8
-        if y < 0:
-            y = rect.top() + 8
-        if x + width > self.width():
-            x = self.width() - width - 4
-        x = max(4, x)
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(SELECTION_COLOR))
-        painter.drawRoundedRect(QRect(x, y, width, height), 4, 4)
-        painter.setPen(QColor(10, 30, 10))
-        painter.drawText(QRect(x, y, width, height),
-                         Qt.AlignmentFlag.AlignCenter, text)
-
-    def _draw_magnifier(self, painter):
-        rect = self._selection_rect()
-        if rect.isEmpty():
-            return
-        sx, sy = self._scale()
-        cursor = self._cursor_pos
-        if not self.rect().contains(cursor):
-            return
-
-        box = MAGNIFIER_SIZE
-        source_w = max(4.0, box * sx / MAGNIFIER_ZOOM)
-        source_h = max(4.0, box * sy / MAGNIFIER_ZOOM)
-        cx = cursor.x() * sx
-        cy = cursor.y() * sy
-        src = QRectF(cx - source_w / 2, cy - source_h / 2, source_w, source_h)
-        # Clamp the source to the screenshot.
-        src.moveLeft(max(0.0, min(src.left(), self._image.shape[1] - source_w)))
-        src.moveTop(max(0.0, min(src.top(), self._image.shape[0] - source_h)))
-
-        x = cursor.x() + 20
-        y = cursor.y() + 20
-        if x + box > self.width():
-            x = cursor.x() - box - 20
-        if y + box > self.height():
-            y = cursor.y() - box - 20
-        x, y = max(0, x), max(0, y)
-        dest = QRectF(x, y, box, box)
-
-        painter.setPen(QPen(QColor(0, 0, 0, 180), 3))
-        painter.setBrush(QColor(0, 0, 0, 200))
-        painter.drawRect(dest.adjusted(-2, -2, 2, 2))
-        painter.drawPixmap(dest, self._pixmap, src)
-        painter.setPen(QPen(QColor(SELECTION_COLOR), 2))
-        painter.drawRect(dest)
-        # Center pixel indicator.
-        painter.setPen(QPen(QColor(255, 0, 0), 1))
-        painter.drawLine(QPoint(int(dest.center().x()) - 4, int(dest.center().y())),
-                         QPoint(int(dest.center().x()) + 4, int(dest.center().y())))
-        painter.drawLine(QPoint(int(dest.center().x()), int(dest.center().y()) - 4),
-                         QPoint(int(dest.center().x()), int(dest.center().y()) + 4))
-
-    # ------------------------------------------------------------------
+    # -- eventos -------------------------------------------------------
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.RightButton:
-            self._cancel()
-            return
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._start = event.position().toPoint()
-            self._end = self._start
-            self._cursor_pos = self._start
-            self._selecting = True
-            self.update()
+            self.session.cancel()
+        elif event.button() == Qt.MouseButton.LeftButton:
+            self.session.press(self._physical())
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        self._cursor_pos = event.position().toPoint()
-        if self._selecting:
-            self._end = self._cursor_pos
-        self.update()
+        self.session.move(self._physical())
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        if event.button() != Qt.MouseButton.LeftButton or not self._selecting:
-            return
-        self._selecting = False
-        self._end = event.position().toPoint()
-        rect = self._selection_rect()
-        if rect.width() < MIN_SELECTION_SIZE or rect.height() < MIN_SELECTION_SIZE:
-            self._cancel()
-            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.session.release(self._physical())
 
-        sx, sy = self._scale()
-        px1 = int(round(rect.left() * sx))
-        py1 = int(round(rect.top() * sy))
-        px2 = int(round(rect.right() * sx))
-        py2 = int(round(rect.bottom() * sy))
-        crop = capture.crop(self._image, px1, py1, px2, py2)
-        if crop is None or crop.size == 0:
-            self._cancel()
-            return
-
-        self._finished = True
-        self.selection_made.emit(crop)
-        self.close()
-
-    # ------------------------------------------------------------------
     def keyPressEvent(self, event):  # noqa: N802
-        if event.key() == Qt.Key.Key_Escape:
-            self._cancel()
-            return
-        super().keyPressEvent(event)
+        key = event.key()
+        session = self.session
+        if key == Qt.Key.Key_Escape:
+            session.cancel()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            session.take(session.monitor_at(session.cursor))
+        elif key == Qt.Key.Key_A:
+            session.take(QRect(0, 0, session.image.shape[1], session.image.shape[0]))
+        elif key == Qt.Key.Key_C:
+            QGuiApplication.clipboard().setText(session.color_at_cursor())
+            session.cancel()
+        else:
+            steps = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+                     Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+            if key in steps:
+                dx, dy = steps[key]
+                QCursor.setPos(QCursor.pos().x() + dx, QCursor.pos().y() + dy)
+                session.move(self._physical())
 
-    def _cancel(self):
-        if self._finished:
+    def closeEvent(self, event):  # noqa: N802
+        self.session.cancel()
+        super().closeEvent(event)
+
+    # -- pintado -------------------------------------------------------
+    def paintEvent(self, event):  # noqa: N802
+        session = self.session
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        full = QRectF(self.rect())
+        painter.drawPixmap(full, session.pixmap, QRectF(self.monitor))
+        painter.fillRect(full, QColor(6, 8, 14, 125))
+
+        selection = session.selection()
+        visible = selection & self.monitor
+        if not visible.isEmpty():
+            target = self._to_local(visible)
+            painter.drawPixmap(target, session.pixmap, QRectF(visible))
+            painter.setPen(QPen(ACCENT, 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(self._to_local(selection).adjusted(1, 1, -1, -1))
+
+        if self.monitor.contains(session.cursor):
+            self._draw_size(painter, selection)
+            self._draw_loupe(painter)
+        if session.start is None:
+            self._draw_hint(painter)
+
+    def _pill(self, painter, x, y, text):
+        painter.setFont(QFont("Segoe UI", 9))
+        metrics = painter.fontMetrics()
+        rect = QRectF(x, y, metrics.horizontalAdvance(text) + 20,
+                      metrics.height() + 10)
+        rect.moveLeft(max(6.0, min(rect.left(), self.width() - rect.width() - 6)))
+        rect.moveTop(max(6.0, min(rect.top(), self.height() - rect.height() - 6)))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 22, 28, 235))
+        painter.drawRoundedRect(rect, 7, 7)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _draw_size(self, painter, selection):
+        local = self._to_local(selection)
+        y = local.top() - 32 if local.top() > 40 else local.top() + 8
+        self._pill(painter, local.left(), y,
+                   f"{selection.width()} × {selection.height()}")
+
+    def _draw_hint(self, painter):
+        text = ("Arrastra para una región  ·  Clic para la ventana  ·  "
+                "Enter pantalla  ·  A todo  ·  C copiar color  ·  Esc salir")
+        painter.setFont(QFont("Segoe UI", 9))
+        width = painter.fontMetrics().horizontalAdvance(text) + 20
+        self._pill(painter, (self.width() - width) / 2, 22, text)
+
+    def _draw_loupe(self, painter):
+        session = self.session
+        local = self._to_local(QRect(session.cursor, session.cursor))
+        x, y = local.x() + 22, local.y() + 22
+        if x + LOUPE_SIZE > self.width():
+            x = local.x() - LOUPE_SIZE - 22
+        if y + LOUPE_SIZE + 34 > self.height():
+            y = local.y() - LOUPE_SIZE - 56
+        box = QRectF(x, y, LOUPE_SIZE, LOUPE_SIZE)
+        half = LOUPE_PIXELS // 2
+        source = QRectF(session.cursor.x() - half, session.cursor.y() - half,
+                        LOUPE_PIXELS, LOUPE_PIXELS)
+        painter.fillRect(box, QColor("#000000"))
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawPixmap(box, session.pixmap, source)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        cell = LOUPE_SIZE / LOUPE_PIXELS
+        painter.setPen(QPen(ACCENT, 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(QRectF(x + half * cell, y + half * cell, cell, cell))
+        painter.setPen(QPen(QColor(255, 255, 255, 200), 1))
+        painter.drawRect(box)
+        self._pill(painter, x, y + LOUPE_SIZE + 6,
+                   f"{session.color_at_cursor()}   "
+                   f"{session.cursor.x()}, {session.cursor.y()}")
+
+
+class Countdown(QLabel):
+    """Cuenta atrás flotante que no roba el foco (para menús desplegados)."""
+
+    finished = pyqtSignal()
+
+    def __init__(self, seconds):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint
+                         | Qt.WindowType.Tool
+                         | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setStyleSheet("background: #1d2027; color: white; font-size: 34px;"
+                           " font-weight: 600; border: 2px solid #5b8cff;")
+        self.setFixedSize(92, 92)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.move(screen.right() - 120, screen.bottom() - 120)
+        self._left = seconds
+        self.setText(str(seconds))
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(1000)
+
+    def _tick(self):
+        self._left -= 1
+        if self._left > 0:
+            self.setText(str(self._left))
             return
-        self._finished = True
-        self.cancelled.emit()
-        self.close()
+        self._timer.stop()
+        self.hide()
+        QTimer.singleShot(150, self.finished.emit)

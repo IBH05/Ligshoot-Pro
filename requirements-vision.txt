@@ -1,4 +1,5 @@
-# Fase 5 - Visión artificial (clasificación + detección de objetos).
+# Opcional: reconocimiento de objetos en «Analizar» (descarga ~2 GB con modelos)
 torch>=2.2
 torchvision>=0.17
 transformers>=4.38
+pillow>=10.2

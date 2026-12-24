@@ -1,170 +1,83 @@
-"""
-OCR Engine Module
-Text recognition with PaddleOCR (lazy loaded: the app works without it).
-"""
+"""OCR con el motor integrado de Windows (Windows.Media.Ocr): local y sin modelos."""
+
+import asyncio
 
 import cv2
 
-from config import (
-    DEFAULT_OCR_LANG,
-    OCR_BOX_COLOR,
-    OCR_CONFIDENCE_THRESHOLD,
-)
+from core import capture
 
 
-class OCREngine:
-    """Singleton wrapper around PaddleOCR."""
+def _modules():
+    try:
+        from winrt.windows.globalization import Language
+        from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.storage.streams import DataWriter
+        import winrt.windows.foundation  # noqa: F401  (necesario para await)
+        import winrt.windows.foundation.collections  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "Falta el soporte de OCR. Instala: pip install -r requirements.txt") from exc
+    return Language, BitmapPixelFormat, SoftwareBitmap, OcrEngine, DataWriter
 
-    _instance = None
 
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._ocr = None
-            cls._instance.current_lang = DEFAULT_OCR_LANG
-            cls._instance._initialized = False
-        return cls._instance
+def languages():
+    """[(etiqueta, nombre)] de los idiomas de OCR instalados en Windows."""
+    try:
+        engine = _modules()[3]
+        return [(lang.language_tag, lang.display_name)
+                for lang in engine.available_recognizer_languages]
+    except (RuntimeError, OSError):
+        return []
 
-    # ------------------------------------------------------------------
-    def initialize(self, lang=None):
-        if lang:
-            self.current_lang = lang
-        if self._initialized and self._ocr is not None:
-            return True
 
-        try:
-            from paddleocr import PaddleOCR
-        except ImportError:
-            print("❌ PaddleOCR no está instalado. "
-                  "Ejecuta: pip install paddlepaddle paddleocr")
-            return False
+def recognize(image, language="", region=None):
+    """Devuelve {"text": str, "boxes": [(x, y, w, h), ...]} en píxeles de imagen.
 
-        print(f"🔄 Inicializando PaddleOCR (idioma: {self.current_lang})...")
-        try:
-            self._ocr = PaddleOCR(
-                use_angle_cls=True,
-                lang=self.current_lang,
-                show_log=False,
-                use_gpu=False,
-            )
-        except TypeError:
-            # Newer PaddleOCR releases renamed/removed some arguments.
-            try:
-                self._ocr = PaddleOCR(use_angle_cls=True, lang=self.current_lang)
-            except Exception as exc:  # noqa: BLE001
-                print(f"❌ Error al inicializar PaddleOCR: {exc}")
-                self._ocr = None
-                return False
-        except Exception as exc:  # noqa: BLE001
-            print(f"❌ Error al inicializar PaddleOCR: {exc}")
-            self._ocr = None
-            return False
+    `region` es (x1, y1, x2, y2). Llamar fuera del hilo de la interfaz.
+    """
+    Language, PixelFormat, SoftwareBitmap, OcrEngine, DataWriter = _modules()
+    offset_x = offset_y = 0
+    if region:
+        offset_x, offset_y = max(0, region[0]), max(0, region[1])
+        image = capture.crop(image, *region)
+        if image is None:
+            return {"text": "", "boxes": []}
 
-        self._initialized = True
-        print("✅ PaddleOCR inicializado correctamente")
-        return True
+    engine = None
+    if language:
+        engine = OcrEngine.try_create_from_language(Language(language))
+    engine = engine or OcrEngine.try_create_from_user_profile_languages()
+    if engine is None:
+        raise RuntimeError(
+            "Windows no tiene ningún idioma de OCR instalado "
+            "(Configuración > Hora e idioma > Idioma).")
 
-    def is_initialized(self):
-        return self._initialized and self._ocr is not None
+    # El texto pequeño de pantalla se reconoce mucho mejor ampliado.
+    h, w = image.shape[:2]
+    limit = OcrEngine.max_image_dimension
+    scale = min(2.0 if max(h, w) < 2000 else 1.0, limit / max(h, w))
+    if scale != 1.0:
+        image = cv2.resize(image, None, fx=scale, fy=scale,
+                           interpolation=cv2.INTER_CUBIC)
+    bgra = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
 
-    # ------------------------------------------------------------------
-    def recognize_text(self, image, region=None):
-        if not self.is_initialized() and not self.initialize():
-            return {
-                "success": False,
-                "texts": [],
-                "full_text": "",
-                "error": "OCR no disponible: instala paddlepaddle y paddleocr.",
-            }
+    writer = DataWriter()
+    writer.write_bytes(bgra.tobytes())
+    bitmap = SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(), PixelFormat.BGRA8, bgra.shape[1], bgra.shape[0])
 
-        try:
-            offset_x = offset_y = 0
-            work_image = image
-            if region:
-                h, w = image.shape[:2]
-                x1, y1, x2, y2 = region
-                x1, x2 = sorted((max(0, int(x1)), min(w, int(x2))))
-                y1, y2 = sorted((max(0, int(y1)), min(h, int(y2))))
-                if x2 <= x1 or y2 <= y1:
-                    return {"success": False, "texts": [], "full_text": "",
-                            "error": "Región OCR inválida."}
-                offset_x, offset_y = x1, y1
-                work_image = image[y1:y2, x1:x2].copy()
+    async def run():
+        return await engine.recognize_async(bitmap)
 
-            import inspect
-            kwargs = {}
-            if "cls" in inspect.signature(self._ocr.ocr).parameters:
-                kwargs["cls"] = True
-
-            img_rgb = cv2.cvtColor(work_image, cv2.COLOR_BGR2RGB)
-            result = self._ocr.ocr(img_rgb, **kwargs)
-
-            texts = []
-            lines = []
-            page = result[0] if result else None
-            if page:
-                for line in page:
-                    bbox, (text, confidence) = line[0], line[1]
-                    if confidence >= OCR_CONFIDENCE_THRESHOLD and text.strip():
-                        texts.append({
-                            "text": text,
-                            "confidence": float(confidence),
-                            "bbox": bbox,
-                            "region_offset": (offset_x, offset_y),
-                        })
-                        lines.append(text)
-
-            return {
-                "success": True,
-                "texts": texts,
-                "full_text": "\n".join(lines),
-                "error": None,
-            }
-        except Exception as exc:  # noqa: BLE001
-            return {"success": False, "texts": [], "full_text": "",
-                    "error": str(exc)}
-
-    # ------------------------------------------------------------------
-    def draw_text_boxes(self, image, ocr_result):
-        if not ocr_result.get("success") or not ocr_result.get("texts"):
-            return image.copy()
-
-        result_img = image.copy()
-        h, w = result_img.shape[:2]
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.5
-        thickness = 1
-
-        for item in ocr_result["texts"]:
-            offset_x, offset_y = item.get("region_offset", (0, 0))
-            points = np.array(
-                [[int(p[0] + offset_x), int(p[1] + offset_y)] for p in item["bbox"]],
-                dtype=np.int32,
-            )
-            cv2.polylines(result_img, [points], True, OCR_BOX_COLOR, 2, cv2.LINE_AA)
-
-            label = f"{item['text']} ({item['confidence']:.0%})"
-            (text_width, text_height), baseline = cv2.getTextSize(
-                label, font, font_scale, thickness)
-            label_x = int(points[0][0])
-            label_y = int(points[0][1]) - 6
-            # Keep the label inside the image bounds.
-            label_x = max(0, min(label_x, w - text_width - 4))
-            label_y = max(text_height + 4, min(label_y, h - baseline - 2))
-            cv2.rectangle(
-                result_img,
-                (label_x, label_y - text_height - 4),
-                (label_x + text_width + 4, label_y + baseline),
-                OCR_BOX_COLOR, -1,
-            )
-            cv2.putText(result_img, label, (label_x + 2, label_y),
-                        font, font_scale, (0, 0, 0), thickness, cv2.LINE_AA)
-        return result_img
-
-    # ------------------------------------------------------------------
-    def change_language(self, lang):
-        if lang and lang != self.current_lang:
-            self.current_lang = lang
-            self._initialized = False
-            self._ocr = None
-            print(f"🌐 Idioma OCR cambiado a: {lang}")
+    lines, boxes = [], []
+    for line in asyncio.run(run()).lines:
+        lines.append(line.text)
+        rects = [word.bounding_rect for word in line.words]
+        left = min(r.x for r in rects)
+        top = min(r.y for r in rects)
+        right = max(r.x + r.width for r in rects)
+        bottom = max(r.y + r.height for r in rects)
+        boxes.append((left / scale + offset_x, top / scale + offset_y,
+                      (right - left) / scale, (bottom - top) / scale))
+    return {"text": "\n".join(lines), "boxes": boxes}
