@@ -6,13 +6,16 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 /// La primera lectura carga los modelos; más que esto es que se ha colgado.
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// Sin uso durante este tiempo se cierra: con los modelos cargados ocupa cientos de MB.
+const IDLE: Duration = Duration::from_secs(5 * 60);
 
 pub struct Message {
     pub json: Value,
@@ -115,6 +118,53 @@ impl Drop for Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// El motor abierto, si lo hay, y cuándo se usó por última vez.
+#[derive(Default)]
+pub struct Shared(Mutex<Option<(Engine, Instant)>>);
+
+impl Shared {
+    /// Lo arranca si hace falta. Las peticiones van de una en una.
+    pub fn ask(&self, json: Value, data: &[u8]) -> Result<Message, String> {
+        let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut engine = match slot.take() {
+            Some((engine, _)) => engine,
+            None => Engine::start()?,
+        };
+        // Si falla no se guarda: la próxima petición abre uno nuevo.
+        let answer = engine.ask(json, data)?;
+        *slot = Some((engine, Instant::now()));
+        Ok(answer)
+    }
+
+    /// Lo cierra si lleva `limit` sin peticiones y no está descargando nada.
+    pub fn close_if_idle(&self, limit: Duration) {
+        // Ocupado significa en uso: se mirará en la siguiente vuelta.
+        let Ok(mut slot) = self.0.try_lock() else {
+            return;
+        };
+        if !matches!(&*slot, Some((_, used)) if used.elapsed() >= limit) {
+            return;
+        }
+        let Some((mut engine, _)) = slot.take() else {
+            return;
+        };
+        match engine.ask(serde_json::json!({"cmd": "status"}), &[]) {
+            Ok(answer) if answer.json["target"].is_string() => {
+                *slot = Some((engine, Instant::now()));
+            }
+            _ => {} // al soltarlo se cierra el proceso
+        }
+    }
+}
+
+/// Cinco minutos; las pruebas lo acortan con `QUICKSNAP_ENGINE_IDLE_SECS`.
+pub fn idle_limit() -> Duration {
+    std::env::var("QUICKSNAP_ENGINE_IDLE_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .map_or(IDLE, Duration::from_secs)
 }
 
 /// Una sola respuesta binaria para la interfaz: longitud, JSON y datos.

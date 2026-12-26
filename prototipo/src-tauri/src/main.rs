@@ -426,9 +426,6 @@ async fn export(
     }
 }
 
-#[derive(Default)]
-struct TextEngine(Mutex<Option<engine::Engine>>);
-
 /// Pasa una petición (OCR o traducción) al motor de Python.
 #[tauri::command]
 async fn text_engine(
@@ -446,13 +443,7 @@ async fn text_engine(
     };
     let data = data.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<TextEngine>();
-        let mut slot = state.0.lock().unwrap_or_else(|p| p.into_inner());
-        if slot.is_none() {
-            *slot = Some(engine::Engine::start()?);
-        }
-        let answer = slot.as_mut().expect("recién creado").ask(json, &data);
-        let answer = answer.inspect_err(|_| *slot = None)?; // se reabrirá
+        let answer = app.state::<engine::Shared>().ask(json, &data)?;
         if answer.json["ok"] != true {
             return Err(answer.json["error"]
                 .as_str()
@@ -502,7 +493,7 @@ fn main() {
                 .build(),
         )
         .manage(Store::default())
-        .manage(TextEngine::default())
+        .manage(engine::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -546,6 +537,14 @@ fn main() {
             tray.build(app)?;
             // Los overlays se crean ya, ocultos: abrirlos luego es inmediato.
             prepare(handle, &monitors(handle)?)?;
+            let app = handle.clone();
+            std::thread::spawn(move || {
+                let limit = engine::idle_limit();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    app.state::<engine::Shared>().close_if_idle(limit);
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -54,7 +54,8 @@ try {
   target = await open(RED);
 
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
-  app = spawn(exe, [], { stdio: "ignore" });
+  // El motor de texto se cierra a los 20 s sin uso (5 min fuera de la prueba).
+  app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20" } });
   browser = await until("conectar con WebView2", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 40000);
   let seen = [];
   const pages = await until("las ventanas", async () => {
@@ -257,6 +258,16 @@ try {
 
   const { memoryMb, reports } = await state();
   console.log(`dato  capturar ${reports[0].captureMs} ms, selección visible ${reports[0].visibleMs} ms, memoria ${memoryMb} MB`);
+  // --- el motor se cierra sin uso y vuelve cuando hace falta --------------
+  const engine = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq motor.exe"], { encoding: "utf8" })
+    .includes("motor.exe");
+  await until("que el motor se cierre", async () => !engine(), 60000);
+  console.log(`dato  memoria con el motor cerrado ${(await state()).memoryMb} MB`);
+  check(true, "el motor se cierra tras un rato sin uso");
+  await main.getByRole("button", { name: "Censurar" }).click();
+  await main.getByRole("status").filter({ hasText: /censurad|detectaron/ }).waitFor({ timeout: 90000 });
+  check(engine(), "vuelve a abrirse al pedirle algo");
+
   check(errors.length === 0, `sin errores en las ventanas ${errors.join(" | ")}`);
 } catch (error) {
   failures++;
