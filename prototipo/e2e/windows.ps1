@@ -1,0 +1,64 @@
+# Entrada y lectura reales del escritorio para la prueba de extremo a extremo.
+param([string]$Action, [int]$X, [int]$Y, [int]$X2, [int]$Y2, [string]$Path)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Input {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+}
+'@
+[void][Input]::SetProcessDPIAware()
+
+function Key([byte]$code, [bool]$up) { [Input]::keybd_event($code, 0, $(if ($up) { 2 } else { 0 }), [UIntPtr]::Zero) }
+
+switch ($Action) {
+  'target' {
+    # Ventana roja de posición y tamaño conocidos; queda abierta hasta que la maten.
+    $form = New-Object Windows.Forms.Form
+    $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.TopMost = $true
+    $form.ShowInTaskbar = $false; $form.BackColor = [Drawing.Color]::FromArgb(255, 0, 0)
+    $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); [Console]::Out.WriteLine('lista') })
+    [Windows.Forms.Application]::Run($form)
+  }
+  'hotkey' {
+    foreach ($code in 0x11, 0x10, 0x58) { Key $code $false }   # Ctrl, Shift, X
+    foreach ($code in 0x58, 0x10, 0x11) { Key $code $true }
+  }
+  'enter' { Key 0x0D $false; Key 0x0D $true }
+  'escape' { Key 0x1B $false; Key 0x1B $true }
+  'drag' {
+    [void][Input]::SetCursorPos($X, $Y); Start-Sleep -Milliseconds 200
+    [Input]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200
+    foreach ($step in 1..8) {
+      [void][Input]::SetCursorPos($X + ($X2 - $X) * $step / 8, $Y + ($Y2 - $Y) * $step / 8)
+      [Input]::mouse_event(1, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60
+    }
+    [void][Input]::SetCursorPos($X2, $Y2); Start-Sleep -Milliseconds 200
+    [Input]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+  }
+  'clipboard' {
+    $image = [Windows.Forms.Clipboard]::GetImage()
+    if (-not $image) { '{}'; break }
+    $red = 0
+    for ($row = 0; $row -lt $image.Height; $row++) {
+      for ($column = 0; $column -lt $image.Width; $column++) {
+        $pixel = $image.GetPixel($column, $row)
+        if ($pixel.R -eq 255 -and $pixel.G -eq 0 -and $pixel.B -eq 0) { $red++ }
+      }
+    }
+    @{ width = $image.Width; height = $image.Height; red = $red } | ConvertTo-Json -Compress
+  }
+  'clear' { [Windows.Forms.Clipboard]::Clear() }
+  'screen' {
+    $area = [Windows.Forms.SystemInformation]::VirtualScreen
+    $shot = New-Object Drawing.Bitmap $area.Width, $area.Height
+    [Drawing.Graphics]::FromImage($shot).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $shot.Save($Path)
+    @{ width = $area.Width; height = $area.Height } | ConvertTo-Json -Compress
+  }
+}
