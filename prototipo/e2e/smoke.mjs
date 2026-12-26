@@ -139,7 +139,7 @@ try {
       "Get-CimInstance Win32_Process | Where-Object Name -match 'quicksnap|msedgewebview2' | " +
       "ForEach-Object { 'proc ' + $_.Name + ' :: ' + $_.CommandLine }; " +
       "Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue | " +
-      "ForEach-Object { 'puerto 9222 escucha en ' + $_.LocalAddress }"], { encoding: "utf8" }));
+      "ForEach-Object { 'puerto 9222 escucha en ' + $_.LocalAddress }; exit 0"], { encoding: "utf8" }));
   } catch (problem) {
     console.log(`dato  sin lista de procesos: ${problem.message}`);
   }
