@@ -136,8 +136,10 @@ tests/           Pruebas de lógica e interfaz
 
 Registro de errores: `%APPDATA%\QuickSnap\quicksnap.log`.
 
-`PLAN.md` describe las fases de la 2.0. `ANALISIS.md`, `new-modules.md` y
-`plan-implementacion.md` son notas de la versión 1.0.
+GitHub Actions ejecuta en Windows las pruebas de Python y de la isla en cada
+`push` y pull request (`.github/workflows/ci.yml`).
+
+`PLAN.md` describe las fases de la 2.0.
 
 ## Licencia
 
