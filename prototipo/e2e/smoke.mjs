@@ -1,6 +1,6 @@
 // Abre el ejecutable real en Windows y lo maneja con ratón y teclado del sistema.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -36,13 +36,22 @@ async function until(what, test, timeout = 15000) {
 
 const RED = { X: 100, Y: 100, X2: 300, Y2: 200 };
 let app, target, browser;
-try {
-  target = spawn("powershell", [...flags, "-Action", "target",
-    ...Object.entries(RED).flatMap(([n, v]) => [`-${n}`, String(v)])], { stdio: ["ignore", "pipe", "inherit"] });
-  await new Promise((done, fail) => {
-    target.stdout.once("data", done);
-    target.once("exit", () => fail(new Error("No se abrió la ventana de prueba")));
+
+/** Abre la ventana de prueba y espera a que esté en pantalla. */
+async function open(area, text) {
+  const args = Object.entries(area).flatMap(([n, v]) => [`-${n}`, String(v)]);
+  if (text) args.push("-Text", text);
+  const child = spawn("powershell", [...flags, "-Action", "target", ...args], {
+    stdio: ["ignore", "pipe", "inherit"],
   });
+  await new Promise((done, fail) => {
+    child.stdout.once("data", done);
+    child.once("exit", () => fail(new Error("No se abrió la ventana de prueba")));
+  });
+  return child;
+}
+try {
+  target = await open(RED);
 
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
   app = spawn(exe, [], { stdio: "ignore" });
@@ -124,6 +133,51 @@ try {
   await until("el archivo guardado", async () => readdirSync(folder).some((f) => f.endsWith(".png")), 8000);
   check(true, "guarda un PNG en Imágenes");
 
+  // --- OCR y traducción con el motor de verdad ---------------------------
+  const TEXT = { X: 100, Y: 100, X2: 700, Y2: 220 };
+  target = await open(TEXT, "The weather is very nice today|and the garden looks beautiful");
+  await main.getByRole("button", { name: /Volver/ }).click();
+  system("hotkey");
+  await until("la selección del texto", shown);
+  await sleep(600);
+  system("drag", { X: TEXT.X, Y: TEXT.Y, X2: TEXT.X + TEXT.X2 - 1, Y2: TEXT.Y + TEXT.Y2 - 1 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("enter");
+  await until("la captura del texto", async () => (await state()).reports.length === 2);
+  target.kill();
+  await main.getByRole("button", { name: "Editar" }).click();
+  await main.locator(".paper canvas").waitFor();
+  await sleep(500);
+  let started = Date.now();
+  await main.keyboard.press("o");
+  await main.locator(".textline").first().waitFor({ timeout: 90000 });
+  console.log(`dato  primera lectura de texto: ${Date.now() - started} ms`);
+  system("clear");
+  await main.keyboard.press("Control+a");
+  await main.keyboard.press("Control+c");
+  const read = await until("el texto en el portapapeles", async () => system("clipboardtext"), 5000);
+  check(/weather/i.test(read) && /garden/i.test(read), `el OCR lee: ${read.replace(/\s+/g, " ")}`);
+  await main.screenshot({ path: join(out, "4-texto.png") });
+
+  // La traducción en línea es de un tercero: si no contesta, no es un fallo de la app.
+  started = Date.now();
+  await main.getByRole("button", { name: "Traducir" }).click();
+  const original = main.getByRole("button", { name: "Original" });
+  await until("la traducción", async () =>
+    (await original.count()) || !(await main.getByRole("button", { name: "Traducir" }).isDisabled()), 90000);
+  if (await original.count()) {
+    system("clear");
+    await main.keyboard.press("o");
+    await main.locator(".textline").first().waitFor({ timeout: 30000 });
+    await main.keyboard.press("Control+a");
+    await main.keyboard.press("Control+c");
+    const translated = await until("la traducción copiada", async () => system("clipboardtext"), 5000);
+    check(/jard[ií]n|tiempo|hoy/i.test(translated), `traduce (${Date.now() - started} ms): ${translated.replace(/\s+/g, " ")}`);
+    await main.screenshot({ path: join(out, "5-traduccion.png") });
+  } else {
+    console.log(`dato  sin traducción en línea: ${await main.getByRole("status").textContent().catch(() => "?")}`);
+  }
+
   const { memoryMb, reports } = await state();
   console.log(`dato  capturar ${reports[0].captureMs} ms, selección visible ${reports[0].visibleMs} ms, memoria ${memoryMb} MB`);
   check(errors.length === 0, `sin errores en las ventanas ${errors.join(" | ")}`);
@@ -131,6 +185,10 @@ try {
   failures++;
   console.log(`FALLA ${error.message}`);
   try { desktop("error"); } catch { /* sin escritorio no hay foto */ }
+  try {
+    const log = readFileSync(join(process.env.APPDATA, "QuickSnap", "quicksnap.log"), "utf8");
+    console.log(log.split("\n").slice(-30).map((line) => `dato  ${line}`).join("\n"));
+  } catch { /* el motor no llegó a arrancar */ }
   console.log(`dato  la app ${app?.exitCode === null ? "sigue abierta" : `terminó con código ${app?.exitCode}`}`);
   try {
     console.log(execFileSync("powershell", ["-NoProfile", "-Command",

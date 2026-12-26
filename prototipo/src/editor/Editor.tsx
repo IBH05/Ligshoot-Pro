@@ -8,6 +8,8 @@ import {
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
+import { askEngine } from "./engine";
+import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range } from "./textlayer";
 import "./editor.css";
 
 const TOOLS: [Tool, string, string][] = [
@@ -22,15 +24,27 @@ const TOOLS: [Tool, string, string][] = [
   ["pixelate", "p", "Pixelar (se puede llegar a reconstruir)"],
   ["redact", "k", "Bloque sólido: la opción segura para secretos"],
   ["crop", "c", "Recortar (Enter aplica)"],
+  ["text-select", "o", "Seleccionar el texto de la imagen"],
 ];
+const LANGUAGES = [["es", "Español"], ["en", "Inglés"], ["fr", "Francés"], ["de", "Alemán"], ["it", "Italiano"], ["pt", "Portugués"]];
 const ZOOM_STEP = 1.2;
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2", "#ffffff", "#111111"];
 /** Como en la app actual: estos no heredan el color de dibujo. */
 const OWN_COLORS: Partial<Record<Tool, string>> = { highlight: "#ffcc00", redact: "#111111" };
 const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
 
-/** Volver a una captura no pierde lo anotado mientras la app siga abierta. */
-const saved = new Map<number, History>();
+interface Translation {
+  image: HTMLCanvasElement;
+  lines: Line[];
+  target: string;
+  /** Censuras que había al traducir. */
+  censors: string;
+}
+
+/** Volver a una captura no pierde lo hecho mientras la app siga abierta. */
+const saved = new Map<number, { history: History; translations: Translation[] }>();
+const isCensor = (item: Item) => item.kind === "redact" || item.kind === "pixelate";
+const censorKey = (items: Item[]) => JSON.stringify(items.filter(isCensor).map((i) => i.points));
 
 /** Lo que se está haciendo con el ratón, aún fuera del historial. */
 type Gesture =
@@ -41,7 +55,13 @@ type Gesture =
 
 export function Editor({ capture, onBack }: { capture: Report; onBack: () => void }) {
   const [base, setBase] = useState<HTMLCanvasElement | null>(null);
-  const [history, setHistory] = useState(() => saved.get(capture.id) ?? empty);
+  const [history, setHistory] = useState(() => saved.get(capture.id)?.history ?? empty);
+  const [translations, setTranslations] = useState<Translation[]>(() => saved.get(capture.id)?.translations ?? []);
+  const [layer, setLayer] = useState<{ key: string; lines: Line[] } | null>(null);
+  const [range, setRange] = useState<Range | null>(null);
+  const [busy, setBusy] = useState("");
+  const [target, setTarget] = useState("es");
+  const selecting = useRef<[number, number] | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
   const [drawing, setDrawing] = useState(COLORS[0]);
@@ -82,7 +102,10 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   const level = zoom ?? fitted;
   const scale = level / devicePixelRatio; // píxel de imagen -> píxel CSS
 
-  useEffect(() => void saved.set(capture.id, history), [capture.id, history]);
+  useEffect(
+    () => void saved.set(capture.id, { history, translations }),
+    [capture.id, history, translations],
+  );
 
   useEffect(() => {
     void invoke<ArrayBuffer>("last_image", { id: capture.id })
@@ -146,8 +169,82 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   useLayoutEffect(() => {
     if (!base || !canvas.current) return;
     const context = canvas.current.getContext("2d")!;
-    render(context, base, items, view);
+    render(context, shownBase!, items, view);
   });
+
+  // -- texto ----------------------------------------------------------
+  const translation = history.doc.translation === null ? null : translations[history.doc.translation];
+  const shownBase = translation?.image ?? base;
+  const censors = censorKey(history.doc.items);
+  const layerKey = `${history.doc.translation}:${censors}`;
+  const lines: Line[] = layer?.key === layerKey ? layer.lines : [];
+
+  /** La imagen con solo las censuras: es lo único que el motor puede leer. */
+  function readable(image: HTMLCanvasElement) {
+    const output = document.createElement("canvas");
+    output.width = image.width;
+    output.height = image.height;
+    render(output.getContext("2d")!, image, history.doc.items.filter(isCensor), whole);
+    return output;
+  }
+
+  // Al elegir la herramienta, o si cambia lo que se ve, se vuelve a leer.
+  useEffect(() => {
+    if (tool !== "text-select" || !shownBase || busy || layer?.key === layerKey) return;
+    setRange(null);
+    // Una traducción ya trae dónde quedó cada palabra, si las censuras no cambiaron.
+    if (translation && translation.censors === censors) {
+      return setLayer({ key: layerKey, lines: translation.lines });
+    }
+    setBusy("Leyendo el texto…");
+    askEngine({ cmd: "ocr" }, [readable(shownBase)])
+      .then((found) => {
+        setLayer({ key: layerKey, lines: found.lines });
+        if (!found.lines.length) setNotice("No se detectó texto");
+      })
+      .catch((error) => {
+        setLayer({ key: layerKey, lines: [] }); // no reintentar en bucle
+        setNotice(String(error));
+      })
+      .finally(() => setBusy(""));
+  }, [tool, shownBase, layerKey, busy]);
+
+  function show(index: number | null) {
+    setRange(null);
+    setHistory((h) => commit(h, { translation: index }));
+  }
+
+  async function translate() {
+    if (!base || busy) return;
+    if (history.doc.translation !== null) {
+      show(null);
+      if (history.doc.items.some(isCensor)) setNotice("Texto original: revisa que las censuras sigan en su sitio");
+      return;
+    }
+    const known = translations.findIndex((t) => t.target === target && t.censors === censors);
+    if (known >= 0) return show(known);
+    setBusy("Traduciendo…");
+    try {
+      const found = await askEngine({ cmd: "translate", target }, [base, readable(base)]);
+      setTranslations([...translations, { image: found.image!, lines: found.lines, target, censors }]);
+      show(translations.length);
+      setTool("text-select");
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function copyText() {
+    const text = selectedText(lines, range);
+    if (!text) return false;
+    void navigator.clipboard.writeText(text).then(
+      () => setNotice("Texto copiado"),
+      () => setNotice("No se pudo copiar el texto"),
+    );
+    return true;
+  }
 
   const current = items.find((i) => i.id === selected);
 
@@ -208,6 +305,12 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
     if (event.button !== 0 || !base) return;
     if (typing) return finishText();
     const point = position(event);
+    if (tool === "text-select") {
+      const at = textAt(lines, point);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      selecting.current = at;
+      return setRange(null);
+    }
     if (tool === "crop") {
       event.currentTarget.setPointerCapture(event.pointerId);
       const handle = cropping ? grabbed(boxHandles(cropping), point) : -1;
@@ -240,6 +343,11 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   }
 
   function move(event: React.PointerEvent) {
+    if (selecting.current) {
+      const to = textAt(lines, position(event));
+      if (to) setRange([selecting.current, to]);
+      return;
+    }
     if (!gesture) return;
     const point = position(event);
     if (gesture.type === "crop") {
@@ -266,6 +374,7 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   }
 
   function up() {
+    selecting.current = null;
     if (!gesture) return;
     setGesture(null);
     if (gesture.type === "crop") return;
@@ -300,11 +409,12 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
 
   async function deliver(save: boolean) {
     if (!base) return;
+    if (busy) return setNotice("Espera a que termine"); // no sacar nada a medias
     const output = document.createElement("canvas");
     output.width = view.width;
     output.height = view.height;
     const context = output.getContext("2d")!;
-    render(context, base, history.doc.items, view);
+    render(context, shownBase!, history.doc.items, view);
     const pixels = context.getImageData(0, 0, output.width, output.height).data;
     try {
       const path = await invoke<string | null>("export", new Uint8Array(pixels.buffer), {
@@ -324,7 +434,8 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
         const run = {
           z: () => setHistory(event.shiftKey ? redo : undo),
           y: () => setHistory(redo),
-          c: () => void deliver(false),
+          c: () => void (tool === "text-select" && copyText() ? null : deliver(false)),
+          a: tool === "text-select" ? () => setRange(everything(lines)) : undefined,
           s: () => void deliver(true),
           "0": () => setZoom(null),
           "1": () => setZoom(1),
@@ -380,7 +491,9 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
     width: box.width * scale, height: box.height * scale,
   });
   const dots = tool === "crop" ? (cropping ? boxHandles(cropping) : []) : current ? handles(current) : [];
-  const cursor = panning ? "grab" : CLICK_TOOLS.has(tool) ? (tool === "text" ? "text" : "default") : "crosshair";
+  const cursor = panning ? "grab"
+    : tool === "text" || tool === "text-select" ? "text"
+    : CLICK_TOOLS.has(tool) ? "default" : "crosshair";
 
   return (
     <div className="editor">
@@ -410,8 +523,24 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
           }}
         />
         <span className="space" />
+        <span className="group">
+        <button
+          onClick={() => void translate()}
+          disabled={!!busy}
+          title="Traducir sobre la imagen. En línea envía el texto leído a Google."
+        >
+          {history.doc.translation === null ? "Traducir" : "Original"}
+        </button>
+        <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Idioma">
+          {LANGUAGES.map(([code, name]) => (
+            <option key={code} value={code}>{name}</option>
+          ))}
+        </select>
+        </span>
+        <span className="group">
         <button onClick={() => void deliver(true)} title="Ctrl+S">Guardar</button>
         <button className="primary" onClick={() => void deliver(false)} title="Ctrl+C">Copiar</button>
+        </span>
       </header>
       <nav>
         {TOOLS.map(([value, letter, name]) => (
@@ -443,7 +572,15 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={up}
+            onDoubleClick={(event) => {
+              const at = tool === "text-select" ? textAt(lines, position(event as never)) : null;
+              if (at) setRange(wordAt(lines, at));
+            }}
           />
+          {tool === "text-select" &&
+            lines.map((line, i) => <div key={i} className="textline" style={place(line)} />)}
+          {tool === "text-select" &&
+            rects(lines, range).map((box, i) => <div key={i} className="textpick" style={place(box)} />)}
           {outline && current.kind !== "arrow" && <div className="outline" style={place(outline)} />}
           {tool === "crop" && cropping && <div className="cropbox" style={place(cropping)} />}
           {dots.map(([x, y], i) => (
@@ -492,7 +629,7 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
         <button onClick={() => zoomBy(ZOOM_STEP)} title="Acercar (Ctrl +)" aria-label="Acercar">+</button>
         <button onClick={() => setZoom(null)} title="Ajustar a la ventana (Ctrl 0)">Ajustar</button>
       </footer>
-      {notice && <p className="toast" role="status">{notice}</p>}
+      {(busy || notice) && <p className="toast" role="status">{busy || notice}</p>}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import asyncio
 import importlib.util
 import hashlib
 import logging
+import sys
 import threading
 from collections import OrderedDict
 
@@ -16,6 +17,10 @@ import cv2
 import numpy as np
 
 from core import capture
+
+# OpenVINO manda datos de uso a Google Analytics solo con importarlo. Sin este
+# paquete usa su sustituto, que no envía nada.
+sys.modules["openvino_telemetry"] = None
 
 log = logging.getLogger(__name__)
 # Con todos los núcleos, onnxruntime va varias veces más lento que con cuatro.

@@ -3,11 +3,16 @@
   grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 58px 1fr;
 }
 .editor header {
-  grid-area: top; display: flex; align-items: center; gap: 6px; padding: 10px 14px;
+  grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px;
   border-bottom: 1px solid var(--line); background: var(--card);
 }
 .editor button:disabled { opacity: 0.35; cursor: default; }
 .editor .space { flex: 1; }
+.editor .group { display: flex; gap: 6px; margin-left: auto; }
+.editor select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.textline, .textpick { position: absolute; pointer-events: none; border-radius: 2px; }
+.textline { background: #5b8cff1f; }
+.textpick { background: #5b8cff6b; }
 .editor .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #ffffff30; flex: none; }
 .editor .swatch.active { outline: 2px solid var(--text); outline-offset: 2px; }
 .editor input[type="range"] { width: 90px; margin-left: 8px; accent-color: var(--accent); }

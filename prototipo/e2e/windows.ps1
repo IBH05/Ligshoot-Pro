@@ -1,5 +1,5 @@
 # Entrada y lectura reales del escritorio para la prueba de extremo a extremo.
-param([string]$Action, [int]$X, [int]$Y, [int]$X2, [int]$Y2, [string]$Path)
+param([string]$Action, [int]$X, [int]$Y, [int]$X2, [int]$Y2, [string]$Path, [string]$Text)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -22,6 +22,15 @@ switch ($Action) {
     $form = New-Object Windows.Forms.Form
     $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.TopMost = $true
     $form.ShowInTaskbar = $false; $form.BackColor = [Drawing.Color]::FromArgb(255, 0, 0)
+    if ($Text) {
+      # Texto negro sobre blanco para probar el OCR.
+      $form.BackColor = [Drawing.Color]::White
+      $label = New-Object Windows.Forms.Label
+      $label.Dock = 'Fill'; $label.TextAlign = 'MiddleCenter'
+      $label.Font = New-Object Drawing.Font('Arial', 28)
+      $label.Text = $Text.Replace('|', "`n")
+      $form.Controls.Add($label)
+    }
     $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); [Console]::Out.WriteLine('lista') })
     [Windows.Forms.Application]::Run($form)
   }
@@ -53,6 +62,7 @@ switch ($Action) {
     }
     @{ width = $image.Width; height = $image.Height; red = $red } | ConvertTo-Json -Compress
   }
+  'clipboardtext' { [Windows.Forms.Clipboard]::GetText() }
   'clear' { [Windows.Forms.Clipboard]::Clear() }
   'screen' {
     $area = [Windows.Forms.SystemInformation]::VirtualScreen

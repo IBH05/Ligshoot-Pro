@@ -16,6 +16,7 @@ const shapes: Record<Tool, ReactNode> = {
     </>
   ),
   pixelate: <path d="M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z" />,
+  "text-select": <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5" />,
   crop: <path d="M6 2v16h16M2 6h16v16" />,
   redact: <rect x="3" y="8" width="18" height="8" rx="1.5" fill="currentColor" />,
 };

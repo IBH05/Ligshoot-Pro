@@ -1,6 +1,7 @@
 // Sin consola en la versión final.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engine;
 mod frame;
 mod platform;
 mod selection;
@@ -425,6 +426,45 @@ async fn export(
     }
 }
 
+#[derive(Default)]
+struct TextEngine(Mutex<Option<engine::Engine>>);
+
+/// Pasa una petición (OCR o traducción) al motor de Python.
+#[tauri::command]
+async fn text_engine(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let json = request
+        .headers()
+        .get("request")
+        .and_then(|value| value.to_str().ok())
+        .ok_or("Falta la petición")?;
+    let json: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("La imagen no llegó como datos binarios".into());
+    };
+    let data = data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<TextEngine>();
+        let mut slot = state.0.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_none() {
+            *slot = Some(engine::Engine::start()?);
+        }
+        let answer = slot.as_mut().expect("recién creado").ask(json, &data);
+        let answer = answer.inspect_err(|_| *slot = None)?; // se reabrirá
+        if answer.json["ok"] != true {
+            return Err(answer.json["error"]
+                .as_str()
+                .unwrap_or("Falló el motor de texto")
+                .to_owned());
+        }
+        Ok(tauri::ipc::Response::new(engine::pack(&answer)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// `shot://<id>/<monitor>` es el fondo del overlay; `shot://last/<id>`, el resultado.
 fn serve(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
     // convertFileSrc codifica la barra de la ruta.
@@ -462,6 +502,7 @@ fn main() {
                 .build(),
         )
         .manage(Store::default())
+        .manage(TextEngine::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -471,7 +512,16 @@ fn main() {
             .expect("respuesta válida")
         })
         .invoke_handler(tauri::generate_handler![
-            capture, ready, painted, pointer, accept, cancel, state, last_image, export
+            capture,
+            ready,
+            painted,
+            pointer,
+            accept,
+            cancel,
+            state,
+            last_image,
+            export,
+            text_engine
         ])
         .setup(|app| {
             let handle = app.handle();

@@ -37,7 +37,7 @@ jobs:
   prototipo:
     name: Prototipo Tauri
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: prototipo
@@ -48,6 +48,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: prototipo/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
       - run: npm ci
       # Antes de Cargo: Tauri incrusta la interfaz ya compilada.
       - run: npm run build
@@ -55,6 +59,12 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       # Variante solo para la prueba: igual, más el puerto de depuración de WebView2.
       - run: npm run tauri build -- --no-bundle --config e2e/tauri.e2e.json
+      - name: Empaquetar el motor de texto
+        working-directory: .
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          python motor/empaquetar.py
+          Copy-Item -Recurse motor/dist/motor prototipo/src-tauri/target/release/motor
       # Abre la app en el escritorio del runner y la maneja de verdad.
       - run: node e2e/smoke.mjs
         timeout-minutes: 5
@@ -70,5 +80,7 @@ jobs:
         if: always()
         with:
           name: quicksnap-prototipo
-          path: prototipo/src-tauri/target/release/quicksnap-prototipo.exe
+          path: |
+            prototipo/src-tauri/target/release/quicksnap-prototipo.exe
+            prototipo/src-tauri/target/release/motor
           if-no-files-found: error

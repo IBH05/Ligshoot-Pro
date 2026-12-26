@@ -3,7 +3,7 @@
 export type Kind =
   | "arrow" | "rect" | "ellipse" | "pen" | "highlight"
   | "text" | "step" | "pixelate" | "redact";
-export type Tool = Kind | "select" | "crop";
+export type Tool = Kind | "select" | "crop" | "text-select";
 export type Point = [number, number];
 
 export interface Item {
@@ -27,6 +27,8 @@ export interface Box {
 export interface Doc {
   items: Item[];
   crop: Box | null;
+  /** Cuál de las imágenes traducidas se ve; `null` es la original. */
+  translation: number | null;
 }
 
 /** Cada estado es un documento nuevo que comparte los objetos sin cambios. */
@@ -39,7 +41,7 @@ export interface History {
 }
 
 export const LIMIT = 100;
-export const empty: History = { past: [], doc: { items: [], crop: null }, future: [] };
+export const empty: History = { past: [], doc: { items: [], crop: null, translation: null }, future: [] };
 
 export function commit(history: History, change: Partial<Doc>, key?: string): History {
   const doc = { ...history.doc, ...change };

@@ -63,6 +63,7 @@ if __name__ == "__main__":
         # Opcionales pesados: se quedan fuera del ejecutable base.
         "--exclude-module", "torch", "--exclude-module", "transformers",
         "--exclude-module", "rembg",
+        "--exclude-module", "openvino_telemetry",
     ])
 
     prune_openvino(ROOT / "dist" / "QuickSnap" / "_internal" / "openvino")

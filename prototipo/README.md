@@ -10,10 +10,19 @@ resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
 objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
 con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
 
+## Texto y traducción
+
+`O` lee el texto de la imagen para seleccionarlo encima (`Ctrl+A`, `Ctrl+C`); **Traducir**
+lo escribe traducido sobre el original. Lo hace el OCR y el traductor de la app actual,
+en un proceso aparte (`motor/`). Lo censurado no se lee ni se envía. La traducción en
+línea manda el texto a Google; si la app actual tiene descargado el modelo sin internet,
+se usa cuando la línea falla.
+
 ## Probarlo sin instalar nada
 
 En GitHub: pestaña **Actions** → la última ejecución de **CI** en verde → **Artifacts**
-→ `quicksnap-prototipo`. Descomprime y abre `quicksnap-prototipo.exe`.
+→ `quicksnap-prototipo`. Descomprime **todo** y abre `quicksnap-prototipo.exe`: la carpeta
+`motor` tiene que quedar a su lado.
 
 El ejecutable no está firmado: Windows puede avisar («Más información» → «Ejecutar de
 todas formas»). Necesita WebView2, que Windows 11 ya trae. Para salir: icono de la
