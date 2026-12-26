@@ -56,13 +56,22 @@ try {
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
   app = spawn(exe, [], { stdio: "ignore" });
   browser = await until("conectar con WebView2", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 40000);
+  let seen = [];
   const pages = await until("las ventanas", async () => {
     const found = {};
+    seen = [];
     for (const page of browser.contexts().flatMap((c) => c.pages())) {
-      const label = await page.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label);
+      // Una página a medio cargar no debe ocultar a las demás.
+      const label = await page
+        .evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label)
+        .catch((error) => `error: ${error.message.split("\n")[0]}`);
+      seen.push(`${page.url()} -> ${label}`);
       found[label] = page;
     }
     return found.main && found["overlay-0"] ? found : null;
+  }, 60000).catch((error) => {
+    console.log(`dato  páginas vistas: ${seen.join(" | ") || "ninguna"}`);
+    throw error;
   });
   const { main } = pages;
   const overlay = pages["overlay-0"];
