@@ -1,7 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
-import type { State } from "./types";
+import { Editor } from "./editor/Editor";
+import type { Report, State } from "./types";
 
 function median(values: number[]) {
   if (!values.length) return null;
@@ -24,6 +25,7 @@ function Stat({ label, value, unit }: { label: string; value: number | null; uni
 
 export function Home() {
   const [state, setState] = useState<State | null>(null);
+  const [editing, setEditing] = useState<Report | null>(null);
 
   useEffect(() => {
     const refresh = () => void invoke<State>("state").then(setState);
@@ -37,6 +39,7 @@ export function Home() {
   }, []);
 
   if (!state) return null;
+  if (editing) return <Editor capture={editing} onBack={() => setEditing(null)} />;
   const last = state.reports.at(-1);
   const visible = state.reports.flatMap((r) => (r.visibleMs === null ? [] : [r.visibleMs]));
 
@@ -67,6 +70,11 @@ export function Home() {
               {last.width} × {last.height} px
             </b>
             <span>{last.error ?? (last.path ? `Guardada en ${last.path}` : "Copiada al portapapeles")}</span>
+            {last.width > 0 && (
+              <button className="primary edit" onClick={() => setEditing(last)}>
+                Editar
+              </button>
+            )}
           </div>
           <img src={convertFileSrc(`last/${last.id}`, "shot")} alt="Última captura" />
         </section>

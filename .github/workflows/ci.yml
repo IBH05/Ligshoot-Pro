@@ -51,6 +51,7 @@ jobs:
       - run: npm ci
       # Antes de Cargo: Tauri incrusta la interfaz ya compilada.
       - run: npm run build
+      - run: npm test
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri build -- --no-bundle
       - uses: actions/upload-artifact@v6

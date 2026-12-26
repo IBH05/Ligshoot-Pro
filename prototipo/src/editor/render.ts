@@ -1,0 +1,118 @@
+import { bounds, stepRadius, textSize, type Item } from "./model";
+
+type Context = CanvasRenderingContext2D;
+
+function arrow(context: Context, item: Item) {
+  const [[x1, y1], [x2, y2]] = item.points;
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const head = Math.min(12 + item.width * 3, Math.hypot(x2 - x1, y2 - y1));
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2 - Math.cos(angle) * head * 0.7, y2 - Math.sin(angle) * head * 0.7);
+  context.stroke();
+  context.beginPath();
+  context.moveTo(x2, y2);
+  for (const side of [-1, 1]) {
+    context.lineTo(
+      x2 - Math.cos(angle + side * 0.45) * head,
+      y2 - Math.sin(angle + side * 0.45) * head,
+    );
+  }
+  context.closePath();
+  context.fill();
+}
+
+/** Bloques de color a partir de la imagen original (no de lo ya dibujado). */
+function pixelate(context: Context, base: CanvasImageSource, item: Item) {
+  const box = bounds(item);
+  const x = Math.round(box.x);
+  const y = Math.round(box.y);
+  const width = Math.round(box.width);
+  const height = Math.round(box.height);
+  if (width < 1 || height < 1) return;
+  const block = 6 + item.width * 2;
+  const small = document.createElement("canvas");
+  small.width = Math.max(1, Math.floor(width / block));
+  small.height = Math.max(1, Math.floor(height / block));
+  small.getContext("2d")!.drawImage(base, x, y, width, height, 0, 0, small.width, small.height);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(small, x, y, width, height);
+  context.imageSmoothingEnabled = true;
+}
+
+function draw(context: Context, base: CanvasImageSource, item: Item) {
+  const box = bounds(item);
+  context.strokeStyle = context.fillStyle = item.color;
+  context.lineWidth = item.width;
+  context.lineCap = context.lineJoin = "round";
+  switch (item.kind) {
+    case "arrow":
+      arrow(context, item);
+      break;
+    case "rect":
+      context.strokeRect(box.x, box.y, box.width, box.height);
+      break;
+    case "ellipse":
+      context.beginPath();
+      context.ellipse(
+        box.x + box.width / 2, box.y + box.height / 2,
+        box.width / 2, box.height / 2, 0, 0, Math.PI * 2,
+      );
+      context.stroke();
+      break;
+    case "pen":
+      context.beginPath();
+      item.points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+      context.stroke();
+      break;
+    case "highlight":
+      context.globalCompositeOperation = "multiply";
+      context.fillRect(box.x, box.y, box.width, box.height);
+      context.globalCompositeOperation = "source-over";
+      break;
+    case "redact":
+      // A píxeles enteros y opaco: no puede quedar un borde que deje leer.
+      context.fillRect(
+        Math.floor(box.x), Math.floor(box.y),
+        Math.ceil(box.x + box.width) - Math.floor(box.x),
+        Math.ceil(box.y + box.height) - Math.floor(box.y),
+      );
+      break;
+    case "pixelate":
+      pixelate(context, base, item);
+      break;
+    case "text": {
+      const size = textSize(item.width);
+      context.font = `600 ${size}px "Segoe UI", system-ui, sans-serif`;
+      context.textBaseline = "top";
+      (item.text ?? "").split("\n").forEach((line, i) => {
+        context.fillText(line, box.x, box.y + i * size * 1.25);
+      });
+      break;
+    }
+    case "step": {
+      const radius = stepRadius(item.width);
+      const [x, y] = item.points[0];
+      context.beginPath();
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.fill();
+      context.fillStyle = item.color === "#ffffff" ? "#111111" : "#ffffff";
+      context.font = `700 ${radius}px "Segoe UI", system-ui, sans-serif`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(String(item.step), x, y);
+      context.textAlign = "start";
+      break;
+    }
+  }
+}
+
+/** La imagen con sus anotaciones; lo mismo que se ve es lo que se exporta. */
+export function render(context: Context, base: HTMLCanvasElement, items: Item[]) {
+  context.clearRect(0, 0, base.width, base.height);
+  context.drawImage(base, 0, 0);
+  // Las censuras van al final: nada dibujado antes puede destaparlas.
+  const censors = (item: Item) => item.kind === "redact" || item.kind === "pixelate";
+  for (const item of items.filter(censors)) draw(context, base, item);
+  for (const item of items.filter((i) => !censors(i))) draw(context, base, item);
+}

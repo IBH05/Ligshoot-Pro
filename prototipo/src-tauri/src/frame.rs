@@ -9,6 +9,28 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// `None` si los datos no miden exactamente `width` × `height` píxeles.
+    pub fn from_rgba(width: i32, height: i32, rgba: &[u8]) -> Option<Frame> {
+        let length = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?
+            .checked_mul(4)?;
+        if length == 0 || rgba.len() != length {
+            return None;
+        }
+        let mut bgra = rgba.to_vec();
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        Some(Frame { rect, bgra })
+    }
+
     /// Copia la parte de `area` que cae dentro de la imagen.
     pub fn crop(&self, area: Rect) -> Option<Frame> {
         let rect = self.rect.intersect(area)?;
@@ -81,6 +103,14 @@ mod tests {
             },
             bgra: (0..6).flat_map(|i| [i, 0, 9, 0]).collect(),
         }
+    }
+
+    #[test]
+    fn reads_back_rgba_only_with_the_right_size() {
+        let rgba = [1, 2, 3, 255, 4, 5, 6, 255];
+        assert_eq!(Frame::from_rgba(2, 1, &rgba).unwrap().rgba(), rgba);
+        assert!(Frame::from_rgba(2, 2, &rgba).is_none());
+        assert!(Frame::from_rgba(-2, -1, &rgba).is_none());
     }
 
     #[test]

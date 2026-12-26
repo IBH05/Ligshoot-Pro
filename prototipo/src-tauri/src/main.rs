@@ -377,6 +377,43 @@ async fn state(app: AppHandle) -> State {
     }
 }
 
+/// Los píxeles RGBA de la última captura, para el editor.
+#[tauri::command]
+async fn last_image(app: AppHandle, id: u32) -> Result<tauri::ipc::Response, String> {
+    let shared = lock(&app);
+    let latest = shared.reports.last().is_some_and(|report| report.id == id);
+    match &shared.last {
+        Some(frame) if latest => Ok(tauri::ipc::Response::new(frame.rgba())),
+        _ => Err("Esa captura ya no está en memoria: haz una nueva".into()),
+    }
+}
+
+/// Copia o guarda la imagen anotada. Los píxeles llegan sin codificar.
+#[tauri::command]
+async fn export(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("Falta el dato {name}"))
+    };
+    let number = |name: &str| header(name)?.parse::<i32>().map_err(|e| e.to_string());
+    let (width, height) = (number("width")?, number("height")?);
+    let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
+        return Err("La imagen no llegó como datos binarios".into());
+    };
+    let frame = Frame::from_rgba(width, height, rgba).ok_or("La imagen está incompleta")?;
+    if header("save")? == "true" {
+        self::save(&frame, &app).map(Some)
+    } else {
+        copy(&frame).map(|()| None)
+    }
+}
+
 /// `shot://<id>/<monitor>` es el fondo del overlay; `shot://last/<id>`, el resultado.
 fn serve(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
     // convertFileSrc codifica la barra de la ruta.
@@ -423,7 +460,7 @@ fn main() {
             .expect("respuesta válida")
         })
         .invoke_handler(tauri::generate_handler![
-            capture, ready, painted, pointer, accept, cancel, state
+            capture, ready, painted, pointer, accept, cancel, state, last_image, export
         ])
         .setup(|app| {
             let handle = app.handle();

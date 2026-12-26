@@ -3,8 +3,10 @@
 Responde a una pregunta antes de rehacer la app: **¿la selección en una vista web es
 tan rápida y exacta como la actual?** No sustituye a QuickSnap y puede convivir con ella.
 
-Hace solo esto: `Ctrl+Shift+X` (o el botón) → capturar → elegir región → copiar o
-guardar en `Imágenes\QuickSnap prototipo`.
+`Ctrl+Shift+X` (o el botón) → capturar → elegir región → copiar o guardar en
+`Imágenes\QuickSnap prototipo`. Desde la ventana principal, **Editar** abre la última
+captura para anotarla: seleccionar y mover, flecha, rectángulo, elipse, lápiz,
+resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer.
 
 ## Probarlo sin instalar nada
 
@@ -35,4 +37,4 @@ npm run tauri dev
 npm run tauri build -- --no-bundle
 ```
 
-Pruebas de la geometría y el recorte: `cargo test` en `src-tauri`.
+Pruebas: `npm test` (anotaciones) y `cargo test` en `src-tauri` (geometría y recorte).
