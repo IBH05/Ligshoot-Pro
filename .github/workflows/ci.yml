@@ -53,15 +53,14 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - run: npm run tauri build -- --no-bundle
+      # Variante solo para la prueba: igual, más el puerto de depuración de WebView2.
+      - run: npm run tauri build -- --no-bundle --config e2e/tauri.e2e.json
       # Abre la app en el escritorio del runner y la maneja de verdad.
-      - run: |
-          # Solo en el runner: permite conectarse a la vista web para la prueba.
-          $key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name 'quicksnap-prototipo.exe' -Value '--remote-debugging-port=9222' | Out-Null
-          node e2e/smoke.mjs
+      - run: node e2e/smoke.mjs
         timeout-minutes: 5
+      # El ejecutable que se descarga se compila sin ese puerto.
+      - run: npm run tauri build -- --no-bundle
+        if: always()
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -44,10 +44,8 @@ try {
     target.once("exit", () => fail(new Error("No se abrió la ventana de prueba")));
   });
 
-  app = spawn(exe, [], {
-    stdio: "ignore",
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
-  });
+  // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
+  app = spawn(exe, [], { stdio: "ignore" });
   browser = await until("conectar con WebView2", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 40000);
   const pages = await until("las ventanas", async () => {
     const found = {};
@@ -137,7 +135,7 @@ try {
   try {
     console.log(execFileSync("powershell", ["-NoProfile", "-Command",
       "Get-CimInstance Win32_Process | Where-Object Name -match 'quicksnap|msedgewebview2' | " +
-      "ForEach-Object { 'proc ' + $_.Name + ' :: ' + $_.CommandLine }; " +
+      "ForEach-Object { 'proc ' + $_.Name + ' :: ' + ($_.CommandLine -replace '.*(--remote-debugging-port=\\d+).*', '$1' -replace '^(.{120}).*', '$1') }; " +
       "Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue | " +
       "ForEach-Object { 'puerto 9222 escucha en ' + $_.LocalAddress }; exit 0"], { encoding: "utf8" }));
   } catch (problem) {

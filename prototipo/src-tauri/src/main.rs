@@ -92,7 +92,18 @@ fn overlay(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window(&label) {
         return Ok(window);
     }
-    WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::default());
+    // WebView2 exige los mismos argumentos en todas las ventanas: los de la principal.
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|window| window.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+    builder
         .title("Selección")
         .visible(false)
         .decorations(false)
