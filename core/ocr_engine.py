@@ -1,12 +1,202 @@
-"""OCR con el motor integrado de Windows (Windows.Media.Ocr): local y sin modelos."""
+"""OCR local. "precise" usa RapidOCR (PP-OCRv5 latino); "fast", el de Windows.
+
+Los dos devuelven {"text", "boxes", "segments"} en píxeles de imagen: `boxes`
+son renglones completos y `segments` [(texto, caja)] no une columnas separadas.
+Llamar fuera del hilo de la interfaz.
+"""
 
 import asyncio
+import importlib.util
+import hashlib
+import logging
+import threading
+from collections import OrderedDict
 
 import cv2
+import numpy as np
 
 from core import capture
 
+log = logging.getLogger(__name__)
+# Con todos los núcleos, onnxruntime va varias veces más lento que con cuatro.
+THREADS = 4
+_rapid = None
+CACHE_SIZE = 8
+_cache = OrderedDict()      # huella de la imagen -> (líneas, fragmentos)
+_cache_lock = threading.Lock()
+_read_lock = threading.Lock()
+backend = ""                # motor que está usando RapidOCR
+_lock = threading.Lock()
 
+
+def precise_available():
+    return all(importlib.util.find_spec(n) for n in ("rapidocr", "onnxruntime"))
+
+
+def recognize(image, language="", region=None, engine="precise"):
+    """`region` es (x1, y1, x2, y2). `language` solo afecta al OCR de Windows."""
+    # Una lectura a la vez: si la misma imagen ya se está leyendo por
+    # adelantado, se espera a ese resultado en lugar de repetirla.
+    with _read_lock:
+        return _recognize(image, language, region, engine)
+
+
+def _recognize(image, language, region, engine):
+    offset_x = offset_y = 0
+    if region:
+        offset_x, offset_y = max(0, region[0]), max(0, region[1])
+        image = capture.crop(image, *region)
+        if image is None:
+            return {"text": "", "boxes": [], "segments": [], "words": []}
+
+    # Traducir, censurar y leer la misma imagen no repite el reconocimiento.
+    key = (hashlib.blake2b(np.ascontiguousarray(image), digest_size=16).digest(),
+           image.shape, language, engine)
+    with _cache_lock:
+        cached = _cache.get(key)
+    lines, segments, words = cached or (None, None, [])
+    # Un idioma elegido a mano (p. ej. japonés) solo lo entiende Windows.
+    precise = engine == "precise" and not language and precise_available()
+    if lines is None and precise:
+        try:
+            words = []
+            pieces = _rapid_lines(image, words)
+            lines, segments = join_rows(pieces), join_rows(pieces, max_gap=1.2)
+            _remember(key, lines, segments, words)
+        except Exception:  # noqa: BLE001 - p. ej. modelos sin descargar
+            log.exception("Falló el OCR preciso; se usa el de Windows")
+    if lines is None:
+        words = []
+        lines = segments = _windows_lines(image, language, words)
+        if not precise:     # el respaldo por un fallo no se guarda
+            _remember(key, lines, segments, words)
+
+    def place(items):
+        return [(text, (x + offset_x, y + offset_y, w, h))
+                for text, (x, y, w, h) in items]
+
+    return {
+        "text": "\n".join(text for text, _ in lines),
+        "boxes": [box for _, box in place(lines)],
+        "segments": place(segments),
+        "words": place(words),
+    }
+
+
+def _remember(key, lines, segments, words):
+    with _cache_lock:
+        _cache[key] = (lines, segments, words)
+        if len(_cache) > CACHE_SIZE:
+            _cache.popitem(last=False)
+
+
+def warm_up():
+    """Carga los modelos en segundo plano para que el primer uso no espere."""
+    def load():
+        try:
+            # Con texto: sin él solo arranca el detector, no el lector.
+            image = np.full((64, 256, 3), 255, np.uint8)
+            cv2.putText(image, "QuickSnap 123", (8, 42),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2)
+            _rapid_lines(image, [])
+        except Exception:  # noqa: BLE001 - al usarlo habrá respaldo
+            log.exception("No se pudo preparar el OCR preciso")
+
+    if precise_available():
+        threading.Thread(target=load, daemon=True).start()
+
+
+def join_rows(pieces, max_gap=None):
+    """Une los fragmentos (texto, caja) que comparten renglón, de izq. a der.
+
+    `max_gap` es el hueco máximo, en alturas de letra, para considerarlos uno.
+    """
+    rows = []
+    for text, box in sorted(pieces, key=lambda p: p[1][1] + p[1][3] / 2):
+        center = box[1] + box[3] / 2
+        if rows:
+            _, y, _, h = rows[-1][-1][1]
+            if abs(center - (y + h / 2)) < 0.5 * min(h, box[3]):
+                rows[-1].append((text, box))
+                continue
+        rows.append([(text, box)])
+    lines = []
+    if max_gap is not None:
+        split = []
+        for row in rows:
+            row.sort(key=lambda p: p[1][0])
+            split.append([row[0]])
+            for piece in row[1:]:
+                _, (x, _, w, h) = split[-1][-1]
+                if piece[1][0] - (x + w) > max_gap * h:
+                    split.append([])
+                split[-1].append(piece)
+        rows = split
+    for row in rows:
+        row.sort(key=lambda p: p[1][0])
+        left = min(b[0] for _, b in row)
+        top = min(b[1] for _, b in row)
+        right = max(b[0] + b[2] for _, b in row)
+        bottom = max(b[1] + b[3] for _, b in row)
+        separator = "  " if max_gap is None else " "
+        lines.append((separator.join(t for t, _ in row),
+                      (left, top, right - left, bottom - top)))
+    return lines
+
+
+def _build(backend):
+    from rapidocr import (EngineType, LangRec, ModelType, OCRVersion, RapidOCR)
+    params = {
+            "Global.log_level": "critical",
+            "Global.use_cls": False,          # el texto de pantalla no gira
+            "Det.limit_type": "max",
+            "Det.limit_side_len": 1280,     # con menos se pierde texto pequeño
+            "Rec.lang_type": LangRec.LATIN,
+            "Rec.ocr_version": OCRVersion.PPOCRV5,
+            "Rec.model_type": ModelType.MOBILE,
+            # Detector ligero: igual de preciso en pantallas y más rápido.
+            "Det.ocr_version": OCRVersion.PPOCRV5,
+            "Det.model_type": ModelType.MOBILE,
+    }
+    if backend == "openvino":       # 2-4 veces más rápido en CPU Intel y AMD
+        for stage in ("Det", "Cls", "Rec"):
+            params[f"{stage}.engine_type"] = EngineType.OPENVINO
+    else:
+        params["EngineConfig.onnxruntime.intra_op_num_threads"] = THREADS
+    return RapidOCR(params=params)
+
+
+def _engine():
+    global _rapid, backend
+    if _rapid is None:
+        try:
+            _rapid, backend = _build("openvino"), "openvino"
+        except Exception:  # noqa: BLE001 - sin OpenVINO o CPU no admitida
+            log.warning("OpenVINO no disponible; se usa ONNX Runtime", exc_info=True)
+            _rapid, backend = _build("onnxruntime"), "onnxruntime"
+    return _rapid
+
+
+def _box(points):
+    xs, ys = [float(p[0]) for p in points], [float(p[1]) for p in points]
+    return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _rapid_lines(image, words=None):
+    """Fragmentos (texto, caja) tal como los detecta RapidOCR."""
+    with _lock:
+        result = _engine()(image, return_word_box=words is not None)
+    if result.txts is None:
+        return []
+    if words is not None:
+        words += [(word, _box(points))
+                  for line in result.word_results or ()
+                  for word, _score, points in line if points is not None and word]
+    return [(text, _box(points))
+            for text, points in zip(result.txts, result.boxes)]
+
+
+# -- OCR de Windows ----------------------------------------------------
 def _modules():
     try:
         from winrt.windows.globalization import Language
@@ -31,19 +221,8 @@ def languages():
         return []
 
 
-def recognize(image, language="", region=None):
-    """Devuelve {"text": str, "boxes": [(x, y, w, h), ...]} en píxeles de imagen.
-
-    `region` es (x1, y1, x2, y2). Llamar fuera del hilo de la interfaz.
-    """
+def _windows_lines(image, language, words=None):
     Language, PixelFormat, SoftwareBitmap, OcrEngine, DataWriter = _modules()
-    offset_x = offset_y = 0
-    if region:
-        offset_x, offset_y = max(0, region[0]), max(0, region[1])
-        image = capture.crop(image, *region)
-        if image is None:
-            return {"text": "", "boxes": []}
-
     engine = None
     if language:
         engine = OcrEngine.try_create_from_language(Language(language))
@@ -70,14 +249,17 @@ def recognize(image, language="", region=None):
     async def run():
         return await engine.recognize_async(bitmap)
 
-    lines, boxes = [], []
+    lines = []
     for line in asyncio.run(run()).lines:
-        lines.append(line.text)
         rects = [word.bounding_rect for word in line.words]
+        if words is not None:
+            words += [(word.text, (r.x / scale, r.y / scale,
+                                   r.width / scale, r.height / scale))
+                      for word, r in zip(line.words, rects)]
         left = min(r.x for r in rects)
         top = min(r.y for r in rects)
         right = max(r.x + r.width for r in rects)
         bottom = max(r.y + r.height for r in rects)
-        boxes.append((left / scale + offset_x, top / scale + offset_y,
-                      (right - left) / scale, (bottom - top) / scale))
-    return {"text": "\n".join(lines), "boxes": boxes}
+        lines.append((line.text, (left / scale, top / scale,
+                                  (right - left) / scale, (bottom - top) / scale)))
+    return lines

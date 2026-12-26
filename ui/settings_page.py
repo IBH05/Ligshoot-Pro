@@ -1,18 +1,30 @@
 """Página de ajustes."""
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QTimer, QUrl, Qt, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QFrame, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from config import APP_NAME, APP_VERSION, HOTKEYS
-from core import ocr_engine
+from config import APP_NAME, APP_VERSION, TRANSLATION_LANGUAGES
+from core import hotkeys, ocr_engine, offline_translation
+from core.settings import data_dir
+from ui import tasks
+from ui.hotkey_button import HotkeyButton
 from utils import win32
+
+
+HOTKEY_FIELDS = [
+    ("hotkey", "Atajo: región o ventana"),
+    ("hotkey_screen", "Atajo: pantalla completa"),
+    ("hotkey_repeat", "Atajo: repetir región"),
+]
 
 
 class SettingsPage(QWidget):
     changed = pyqtSignal(str)
+    recording_hotkey = pyqtSignal(bool)
 
     def __init__(self, settings):
         super().__init__()
@@ -24,7 +36,9 @@ class SettingsPage(QWidget):
         outer.addWidget(title)
         outer.addSpacing(10)
 
-        form = QFormLayout()
+        content = QWidget()
+        form = QFormLayout(content)
+        form.setContentsMargins(0, 0, 8, 0)
         form.setVerticalSpacing(14)
         form.setHorizontalSpacing(24)
         form.setFieldGrowthPolicy(
@@ -34,8 +48,13 @@ class SettingsPage(QWidget):
         form.addRow("Tema", self._combo("theme", [
             ("system", "Igual que Windows"), ("dark", "Oscuro"),
             ("light", "Claro")]))
-        form.addRow("Atajo de captura", self._combo(
-            "hotkey", [(key, value[0]) for key, value in HOTKEYS.items()]))
+        self.hotkey_buttons = {}
+        for key, label in HOTKEY_FIELDS:
+            button = HotkeyButton(settings.get(key))
+            button.recording.connect(self.recording_hotkey)
+            button.recorded.connect(lambda value, k=key: self._set_hotkey(k, value))
+            self.hotkey_buttons[key] = button
+            form.addRow(label, button)
         self.hotkey_warning = QLabel()
         self.hotkey_warning.setObjectName("muted")
         self.hotkey_warning.setWordWrap(True)
@@ -46,7 +65,12 @@ class SettingsPage(QWidget):
             ("clipboard", "Copiar al portapapeles sin abrir"),
             ("save", "Solo guardar")]))
         form.addRow("", self._check(
+            "confirm_selection",
+            "Ajustar la región y elegir la acción antes de capturar"))
+        form.addRow("", self._check(
             "copy_on_capture", "Copiar también al portapapeles al abrir el editor"))
+        form.addRow("", self._check(
+            "close_after_copy", "Cerrar el editor al copiar la imagen"))
         form.addRow("Temporizador", self._combo("capture_delay", [
             (0, "Sin retardo"), (3, "3 segundos"), (5, "5 segundos"),
             (10, "10 segundos")]))
@@ -61,9 +85,37 @@ class SettingsPage(QWidget):
         folder_row.addWidget(choose)
         form.addRow("Carpeta de capturas", folder_row)
 
+        form.addRow("Motor de OCR", self._combo("ocr_engine", [
+            ("precise", "Preciso (recomendado)"),
+            ("fast", "Rápido (el de Windows)")]))
         form.addRow("Idioma del OCR", self._combo(
             "ocr_language",
             [("", "Automático (idiomas de Windows)")] + ocr_engine.languages()))
+
+        self.language = self._combo(
+            "translate_to", list(TRANSLATION_LANGUAGES.items()))
+        form.addRow("Traducir a", self.language)
+        self.model_buttons = {}
+        for target in offline_translation.MODELS:
+            button = QPushButton()
+            button.setMinimumWidth(320)
+            button.clicked.connect(
+                lambda _=False, t=target: self._download_model(t))
+            self.model_buttons[target] = button
+            self._show_model_state(target)
+            form.addRow("Traducción sin internet" if target == "es" else "", button)
+        form.addRow("", self._check(
+            "translate_offline", "Traducir siempre en este equipo (inglés ⇄ español)"))
+        form.addRow("", self._check(
+            "ocr_prefetch",
+            "Leer el texto al marcar la región, para seleccionarlo sin pulsar nada"))
+        credit = QLabel("Modelos OPUS-MT de Helsinki-NLP (CC-BY-4.0)")
+        credit.setObjectName("muted")
+        form.addRow("", credit)
+
+        self.island = self._check(
+            "island", "Mostrar la isla dinámica arriba en la pantalla")
+        form.addRow("Isla", self.island)
 
         self.startup = QCheckBox("Iniciar con Windows (en la bandeja)")
         self.startup.setChecked(win32.starts_with_windows())
@@ -72,15 +124,75 @@ class SettingsPage(QWidget):
         form.addRow("Sistema", self.startup)
         form.addRow("", self._check(
             "close_to_tray", "Al cerrar la ventana, seguir en la bandeja"))
-        outer.addLayout(form)
-        outer.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
 
         about = QLabel(
             f"{APP_NAME} {APP_VERSION} · Las capturas se quedan en este equipo; "
-            "solo la traducción y las búsquedas web usan internet.")
+            "solo la traducción en línea, Lens y las búsquedas web usan internet.")
         about.setObjectName("muted")
         about.setWordWrap(True)
         outer.addWidget(about)
+        log_button = QPushButton("Abrir carpeta del registro")
+        log_button.clicked.connect(lambda _=False: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(data_dir()))))
+        outer.addWidget(log_button, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def showEvent(self, event):  # noqa: N802
+        # El panel de texto también cambia el idioma: reflejarlo sin avisar.
+        self.language.blockSignals(True)
+        self.language.setCurrentIndex(
+            max(0, self.language.findData(self.settings.get("translate_to"))))
+        self.language.blockSignals(False)
+        self.island.blockSignals(True)       # se puede ocultar desde la isla
+        self.island.setChecked(self.settings.get("island"))
+        self.island.blockSignals(False)
+        super().showEvent(event)
+
+    def _show_model_state(self, target):
+        button = self.model_buttons[target]
+        ready = offline_translation.installed(target)
+        name = offline_translation.NAMES[target]
+        button.setEnabled(not ready and offline_translation.supported())
+        button.setText(
+            f"Modelo {name} instalado" if ready else
+            f"Descargar {name} ({offline_translation.MODEL_MB} MB)")
+
+    def _download_model(self, target):
+        button = self.model_buttons[target]
+        button.setEnabled(False)
+        button.setText("Descargando…")
+        percent = [0]
+        timer = QTimer(self)        # el avance llega desde otro hilo: se consulta
+        timer.timeout.connect(
+            lambda: button.setText(f"Descargando… {percent[0]} %"))
+        timer.start(300)
+
+        def done(_result, error):
+            timer.stop()
+            timer.deleteLater()
+            self._show_model_state(target)
+            if error:
+                button.setText(f"{error} Reintentar")
+
+        tasks.run(self, lambda: offline_translation.download(
+            target, lambda value: percent.__setitem__(0, value)), done)
+
+    def _set_hotkey(self, key, value):
+        combo = hotkeys.parse(value)
+        for other, label in HOTKEY_FIELDS:
+            if (other != key and combo
+                    and hotkeys.parse(self.settings.get(other)) == combo):
+                self.hotkey_warning.setText(
+                    f"{hotkeys.label(value)} ya se usa en «{label}».")
+                self.hotkey_warning.show()
+                return
+        self.settings.set(key, value)
+        self.hotkey_buttons[key].set_value(value)
+        self.changed.emit(key)
 
     def _combo(self, key, options):
         combo = QComboBox()

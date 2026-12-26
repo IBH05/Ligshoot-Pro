@@ -1,5 +1,6 @@
 """Ventana del editor."""
 
+import importlib.util
 import logging
 from pathlib import Path
 
@@ -15,13 +16,16 @@ from PyQt6.QtWidgets import (
 )
 
 from config import APP_NAME, IMAGE_EXTENSIONS, PALETTE
-from core import imaging, library, ocr_engine, vision_engine
-from ui import icons, tasks
+from core import imaging, lens, library, vision_engine
+from ui import icons, smart_actions, tasks
 from ui.canvas import Canvas
 from ui.commands import ReplaceBase
+from ui.items import Annotation
 from ui.pin_window import PinWindow
 from ui.qt_utils import to_qimage
 from ui.side_panel import SidePanel
+from ui.styles import DRAWING_TOOLS, remember, style_for
+from ui.text_bar import TextBar
 from ui.theme import theme
 from ui.toast import toast
 
@@ -48,7 +52,8 @@ TOOLS = [
     ("crop", "crop", "Recortar", "C", "Arrastra el área y pulsa Enter."),
     None,
     ("eyedropper", "eyedropper", "Cuentagotas", "I", "Clic para tomar un color."),
-    ("ocr", "scan", "Texto de una zona", "O", "Arrastra sobre el texto que quieras leer."),
+    ("textsel", "scan", "Seleccionar texto", "O",
+     "Arrastra sobre el texto. Doble clic: palabra. Ctrl+C copia, Ctrl+A todo."),
 ]
 TOOL_INFO = {t[0]: t for t in TOOLS if t}
 
@@ -65,15 +70,12 @@ class EditorWindow(QMainWindow):
         self.persisted = persisted     # False: se perdería al cerrar
         self._custom_color = None
         self.setAcceptDrops(True)
-        self.setMinimumSize(980, 620)
+        self.setMinimumSize(980, 660)
 
         self.canvas = Canvas(image)
         self.canvas.setAcceptDrops(False)   # las imágenes soltadas las trata la ventana
-        self.canvas.style.update(
-            color=settings.get("color"), width=settings.get("stroke"),
-            font_size=settings.get("font_size"))
-
         self._build_ui()
+        self.text_bar = TextBar(self.canvas, self, settings)
         self._build_shortcuts()
         self._connect()
         self._resize_to_image()
@@ -161,15 +163,29 @@ class EditorWindow(QMainWindow):
         layout.addStretch()
 
         self.text_button = self._tool_button(
-            "scan", "Reconocer todo el texto (Ctrl+T)", self.run_ocr, "Texto")
+            "scan", "Seleccionar el texto de la imagen (Ctrl+T)",
+            self.run_ocr, "Texto")
         self.analyze_button = self._tool_button(
-            "lens", "Leer códigos QR y analizar", self.run_analysis, "Analizar")
+            "wand", "Analizar: leer códigos QR", self.run_analysis)
         self.background_button = self._tool_button(
             "wand", "Sustituir el fondo por blanco (requiere rembg)",
             self.remove_background, "Quitar fondo")
-        for button in (self.text_button, self.analyze_button,
+        lens_button = self._tool_button(
+            "lens", "Buscar en Google Lens (Ctrl+L): envía la imagen a Google",
+            self.search_lens)
+        translate_button = self._tool_button(
+            "text", "Traducir sobre la imagen (Ctrl+Shift+T); repite para ver el original",
+            self.translate_image, "Traducir")
+        censor_button = self._tool_button(
+            "redact", "Tapar correos, teléfonos, tarjetas y claves (Ctrl+H)",
+            self.censor_data, "Censurar")
+        for button in (self.text_button, translate_button, censor_button,
+                       lens_button, self.analyze_button,
                        self.background_button):
             layout.addWidget(button)
+        # Sin rembg (opcional, y ausente en el .exe) el botón solo daría error.
+        self.background_button.setVisible(all(
+            importlib.util.find_spec(name) for name in ("rembg", "onnxruntime")))
         layout.addSpacing(14)
         layout.addWidget(self._tool_button("pin", "Fijar en pantalla", self.pin))
         layout.addWidget(self._tool_button(
@@ -204,7 +220,7 @@ class EditorWindow(QMainWindow):
                 icon_name, f"{name} ({key})",
                 lambda t=tool: self.select_tool(t))
             button.setCheckable(True)
-            button.setFixedSize(37, 33)
+            button.setFixedSize(37, 30)
             group.addButton(button)
             self.tool_buttons[tool] = button
             layout.addWidget(button)
@@ -287,9 +303,13 @@ class EditorWindow(QMainWindow):
         bind("Ctrl+Shift+Z", self.canvas.undo_stack.redo)
         bind("Ctrl+S", self.save)
         bind("Ctrl+Shift+S", self.save_as)
-        bind("Ctrl+C", self.copy_image)
+        bind("Ctrl+C", self._copy_shortcut)
+        bind("Ctrl+A", self.canvas.select_all_text)
         bind("Ctrl+D", self.canvas.duplicate_selected)
         bind("Ctrl+T", self.run_ocr)
+        bind("Ctrl+Shift+T", self.translate_image)
+        bind("Ctrl+H", self.censor_data)
+        bind("Ctrl+L", self.search_lens)
         bind("Del", self.canvas.delete_selected)
         bind("Backspace", self.canvas.delete_selected)
         bind("Ctrl++", self.canvas.zoom_in)
@@ -307,13 +327,16 @@ class EditorWindow(QMainWindow):
         canvas.cursor_moved.connect(self._show_position)
         canvas.selection_changed.connect(lambda _: self._sync_options())
         canvas.color_picked.connect(self._picked)
-        canvas.region_selected.connect(self.run_ocr)
+        canvas.text_needed.connect(self._read_text)
+        canvas.zoom_changed.connect(lambda _: self.text_bar.refresh())
+        for scroll in (canvas.horizontalScrollBar(), canvas.verticalScrollBar()):
+            scroll.valueChanged.connect(lambda _: self.text_bar.refresh())
         canvas.crop_pending.connect(self.crop_group.setVisible)
         canvas.undo_stack.indexChanged.connect(lambda _: self._history_changed())
         canvas.undo_stack.cleanChanged.connect(lambda _: self._update_title())
         self.width_slider.valueChanged.connect(self._set_width)
         self.font_spin.valueChanged.connect(self._set_font_size)
-        self.fill_check.toggled.connect(lambda on: canvas.apply_style(filled=on))
+        self.fill_check.toggled.connect(self._set_filled)
         self.lasso_check.toggled.connect(
             lambda on: setattr(canvas, "lasso", on))
         self.side.message.connect(lambda text, error: toast(self, text, error))
@@ -342,7 +365,8 @@ class EditorWindow(QMainWindow):
 
     # -- opciones ------------------------------------------------------
     def select_tool(self, tool):
-        self.canvas.set_tool(tool)
+        self.canvas.set_tool(tool)          # confirma el texto con su estilo
+        self.canvas.style.update(style_for(self.settings, tool))
         self.tool_buttons[tool].setChecked(True)
         self.hint.setText(TOOL_INFO[tool][4])
         self._sync_options()
@@ -400,24 +424,32 @@ class EditorWindow(QMainWindow):
             if not chosen.isValid():
                 return
             color = chosen.name()
-        self.settings.set("color", color)
-        self.canvas.apply_style(color=color)
+        self._set_style(color=color)
         self._paint_swatches(color)
 
+    def _set_style(self, **changes):
+        """Aplica el cambio y lo recuerda solo para esa clase de objeto."""
+        item = self.canvas.selected
+        kind = item.kind if item else self.canvas.tool
+        tools = DRAWING_TOOLS if kind == "eyedropper" else (kind,)
+        remember(self.settings, tools, **changes)
+        self.canvas.apply_style(**changes)
+
     def _picked(self, color):
-        self.settings.set("color", color)
+        remember(self.settings, DRAWING_TOOLS, color=color)
         self.canvas.style["color"] = color
         QGuiApplication.clipboard().setText(color)
         self._paint_swatches(color)
         toast(self, f"Color {color} seleccionado y copiado")
 
     def _set_width(self, value):
-        self.settings.set("stroke", value)
-        self.canvas.apply_style(width=value)
+        self._set_style(width=value)
 
     def _set_font_size(self, value):
-        self.settings.set("font_size", value)
-        self.canvas.apply_style(font_size=value)
+        self._set_style(font_size=value)
+
+    def _set_filled(self, on):
+        self._set_style(filled=on)
 
     def _show_position(self, x, y):
         h, w = self.canvas.base.shape[:2]
@@ -454,10 +486,21 @@ class EditorWindow(QMainWindow):
         self.canvas.undo_stack.setClean()
         self._update_title()
 
+    def _still_working(self):
+        """True (y avisa) si la traducción o la censura no han terminado."""
+        if self.canvas.busy:
+            toast(self, "Espera a que termine la operación en curso")
+        return self.canvas.busy
+
     def copy_image(self):
+        if self._still_working():
+            return
         QGuiApplication.clipboard().setImage(to_qimage(self.canvas.render_image()))
         self._mark_delivered()
-        toast(self, "Imagen copiada al portapapeles")
+        if self.settings.get("close_after_copy"):
+            self.close()
+        else:
+            toast(self, "Imagen copiada al portapapeles")
 
     def save(self):
         """Guarda una copia editada; la captura original se conserva."""
@@ -478,6 +521,8 @@ class EditorWindow(QMainWindow):
         return self._write(Path(path)) if path else False
 
     def _write(self, path):
+        if self._still_working():
+            return False
         try:
             if path.suffix.lower() == ".pdf":
                 self._write_pdf(path)
@@ -508,6 +553,8 @@ class EditorWindow(QMainWindow):
         painter.end()
 
     def pin(self):
+        if self._still_working():
+            return
         PinWindow(self.canvas.render_image()).show()
 
     def confirm_close(self):
@@ -551,23 +598,46 @@ class EditorWindow(QMainWindow):
 
         tasks.run(self, work, finished)
 
-    def run_ocr(self, region=None):
-        if not self.text_button.isEnabled():
+    def run_ocr(self):
+        self.select_tool("textsel")
+
+    def _read_text(self):
+        smart_actions.read_text(self.canvas, self.settings, self._notify)
+
+    def _copy_shortcut(self):
+        if self.canvas.tool == "textsel" and self.canvas.selected_text():
+            self.text_bar.copy()
+        else:
+            self.copy_image()
+
+    def _notify(self, message, error=False, duration=2600):
+        toast(self, message, error, duration)
+
+    def translate_image(self):
+        def translated():           # la barra muestra la herramienta activa
+            if self.canvas.tool == "textsel":
+                self.tool_buttons["textsel"].setChecked(True)
+                self.hint.setText(TOOL_INFO["textsel"][4])
+                self._sync_options()
+
+        smart_actions.toggle_translation(
+            self.canvas, self.settings, self._notify, translated)
+
+    def censor_data(self):
+        smart_actions.censor_sensitive(self.canvas, self.settings, self._notify)
+
+    def search_lens(self):
+        if self._still_working():
             return
-        image, version = self.canvas.censored_image(), self.canvas.base_version
-        language = self.settings.get("ocr_language")
+        try:
+            lens.search(self.canvas.render_image())
+        except (RuntimeError, OSError) as exc:
+            toast(self, str(exc), error=True)
 
-        def done(result):
-            if version == self.canvas.base_version:
-                self.canvas.text_boxes = [QRectF(*b) for b in result["boxes"]]
-                self.canvas.viewport().update()
-            if not result["text"]:
-                toast(self, "No se detectó texto")
-                return
-            self.side.show_text(result["text"])
-
-        self._start(self.text_button,
-                    lambda: ocr_engine.recognize(image, language, region), done)
+    def add_annotations(self, items):
+        """Recupera como objetos lo anotado sobre la captura (ya está guardado)."""
+        for kind, data in items:
+            self.canvas.attach(Annotation(kind, data, self.canvas.source))
 
     def run_analysis(self):
         image, version = self.canvas.censored_image(), self.canvas.base_version

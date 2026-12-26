@@ -30,7 +30,9 @@ def default_save_dir():
 
 DEFAULTS = {
     "theme": "system",            # system | dark | light
-    "hotkey": "print",
+    "hotkey": "print",            # capturar región o ventana
+    "hotkey_screen": "",
+    "hotkey_repeat": "",
     "after_capture": "editor",    # editor | clipboard | save
     "copy_on_capture": False,
     "save_dir": "",
@@ -38,9 +40,17 @@ DEFAULTS = {
     "close_to_tray": True,
     "ocr_language": "",           # vacío = idiomas del perfil de Windows
     "translate_to": "es",
+    "translate_offline": False,   # no enviar el texto a Google
+    "island": True,               # isla dinámica arriba en la pantalla
+    "ocr_prefetch": True,         # leer la región antes de que se pida
+    "ocr_engine": "precise",      # precise (RapidOCR) | fast (Windows)
     "color": "#ff3b30",
     "stroke": 4,
     "font_size": 24,
+    "tool_styles": {},            # herramienta -> color, grosor y tamaño propios
+    "confirm_selection": True,    # ajustar la región antes de capturar
+    "close_after_copy": False,
+    "last_region": [],            # [x, y, ancho, alto] en píxeles de pantalla
 }
 
 

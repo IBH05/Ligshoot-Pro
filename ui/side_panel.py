@@ -1,17 +1,16 @@
-"""Panel lateral: texto reconocido, traducción y análisis."""
+"""Panel lateral: resultados del análisis (códigos QR y objetos)."""
 
 import urllib.parse
 
 from PyQt6.QtCore import QUrl, Qt, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QGuiApplication
 from PyQt6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-    QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from config import SEARCH_URL, TRANSLATION_LANGUAGES
-from core import translator
-from ui import icons, tasks
+from config import SEARCH_URL
+from ui import icons
 
 
 def _button(text, slot, primary=False):
@@ -45,44 +44,8 @@ class SidePanel(QFrame):
         header.addWidget(close)
         layout.addLayout(header)
 
-        self.pages = QStackedWidget()
-        self.pages.addWidget(self._text_page())
-        self.pages.addWidget(self._analysis_page())
-        layout.addWidget(self.pages)
+        layout.addWidget(self._analysis_page())
         self.hide()
-
-    def _text_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.text = QPlainTextEdit()
-        self.text.setPlaceholderText("El texto reconocido aparecerá aquí.")
-        layout.addWidget(self.text, 1)
-        layout.addWidget(_button("Copiar texto",
-                                 lambda: self._copy(self.text.toPlainText()), True))
-
-        row = QHBoxLayout()
-        self.language = QComboBox()
-        for code, name in TRANSLATION_LANGUAGES.items():
-            self.language.addItem(name, code)
-        self.language.setCurrentIndex(
-            max(0, self.language.findData(self.settings.get("translate_to"))))
-        self.language.currentIndexChanged.connect(
-            lambda _: self.settings.set("translate_to", self.language.currentData()))
-        row.addWidget(self.language, 1)
-        self.translate_button = _button("Traducir", self.translate)
-        self.translate_button.setToolTip("Envía el texto a Google Translate")
-        row.addWidget(self.translate_button)
-        layout.addLayout(row)
-
-        self.translation = QPlainTextEdit()
-        self.translation.setPlaceholderText("Traducción (se envía a Google Translate).")
-        self.translation.setReadOnly(True)
-        layout.addWidget(self.translation, 1)
-        layout.addWidget(_button(
-            "Copiar traducción",
-            lambda: self._copy(self.translation.toPlainText())))
-        return page
 
     def _analysis_page(self):
         scroll = QScrollArea()
@@ -96,31 +59,6 @@ class SidePanel(QFrame):
         scroll.setWidget(content)
         return scroll
 
-    # -- texto ---------------------------------------------------------
-    def show_text(self, text):
-        self.title.setText("Texto e idioma")
-        self.pages.setCurrentIndex(0)
-        self.text.setPlainText(text)
-        self.translation.clear()
-        self.show()
-
-    def translate(self):
-        text = self.text.toPlainText()
-        if not text.strip():
-            self.message.emit("No hay texto para traducir", True)
-            return
-        target = self.language.currentData()
-        self.translate_button.setEnabled(False)
-        self.translation.setPlainText("Traduciendo…")
-
-        def done(result, error):
-            self.translate_button.setEnabled(True)
-            self.translation.setPlainText("" if error else result)
-            if error:
-                self.message.emit(error, True)
-
-        tasks.run(self, lambda: translator.translate(text, target), done)
-
     def _copy(self, text):
         if text.strip():
             QGuiApplication.clipboard().setText(text)
@@ -129,7 +67,6 @@ class SidePanel(QFrame):
     # -- análisis ------------------------------------------------------
     def show_analysis(self, codes, vision, note=""):
         self.title.setText("Análisis")
-        self.pages.setCurrentIndex(1)
         while self.results.count():
             widget = self.results.takeAt(0).widget()
             if widget:

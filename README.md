@@ -1,4 +1,4 @@
-# QuickSnap 2.0
+# QuickSnap 2.8
 
 Capturas de pantalla para Windows 10/11: captura, anota, censura, lee el texto y comparte.
 
@@ -15,7 +15,7 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Argumentos: `--capture` (capturar ya), `--tray` (arrancar oculto) o rutas de imágenes.
+Argumentos: `--capture` (capturar ya), `--repeat` (repetir la última región), `--tray` (arrancar oculto) o rutas de imágenes.
 
 ## Capturar
 
@@ -29,7 +29,44 @@ Argumentos: `--capture` (capturar ya), `--tray` (arrancar oculto) o rutas de im�
 | Flechas | Mover el cursor píxel a píxel |
 | `Esc` / clic derecho | Cancelar |
 
-En **Ajustes** puedes cambiar el atajo, el temporizador, la carpeta, el tema,
+Tras elegir la región puedes ajustarla y trabajar **sin salir de la captura**:
+
+- **Anotar** con la barra lateral: flecha `A`, línea `L`, rectángulo `R`, elipse
+  `E`, lápiz `D`, resaltador `H`, texto `T`, pasos `N`, pixelar `P`, bloque `K`
+  y mover objetos `V`. La rueda cambia el grosor. `Ctrl+Z` deshace.
+- **Copiar** (`Ctrl+C`), **Guardar** (`Ctrl+S`), **Fijar** (`F`) o **Editar** (`Ctrl+E`).
+- **Traducir** (`Ctrl+Shift+T`): escribe la traducción sobre el texto original;
+  repite para volver. El idioma se elige en el panel de **Texto** (`Ctrl+T`).
+- **Censurar** (`Ctrl+H`): tapa correos, teléfonos, tarjetas, IBAN, DNI y claves
+  que reconozca. Es una ayuda: revisa que no falte nada.
+- **Lens** (`Ctrl+L`): abre Google Lens en tu navegador con la imagen.
+
+`Enter` aplica la acción de Ajustes; si has anotado y la acción era abrir el
+editor, copia directamente. `Esc` retrocede un paso cada vez.
+Anotar en el sitio requiere que la región quepa en un solo monitor.
+
+La cuenta atrás del temporizador se cancela con un clic o repitiendo el atajo.
+
+**El texto se selecciona sobre la propia imagen.** Al marcar una región,
+QuickSnap lee su texto por adelantado: en cuanto aparece resaltado, arrastra
+sobre él sin pulsar nada (para mover la región, arrastra donde no haya texto).
+Se desactiva en Ajustes. También: `Ctrl+T` (Leer texto) o
+traducir activan el modo: arrastra sobre las letras, doble clic para la palabra,
+otro para la línea, `Ctrl+A` todo y `Ctrl+C` copia. La barra junto a la
+selección permite buscar, cambiar de idioma o volver al original.
+
+Si lo seleccionado es un enlace o un correo, la barra ofrece abrirlo.
+
+**Isla dinámica.** Arriba en el centro: hora, batería, música, temporizadores y
+un botón para capturar. La abre y la cierra QuickSnap (un solo icono en la
+bandeja) y se desactiva en Ajustes. Está en `island/` (Rust); `build.py` la
+compila y la incluye si Rust está instalado.
+
+Mientras se traduce o censura no se puede copiar ni guardar, para que no salga
+nada a medias; `Esc` cancela. En el editor valen los mismos atajos
+(`Ctrl+Shift+T`, `Ctrl+H`, `Ctrl+L`). El idioma de traducción está en Ajustes.
+
+En **Ajustes** puedes grabar un atajo para cada tipo de captura y cambiar el temporizador, la carpeta, el tema,
 el arranque con Windows y qué ocurre tras capturar.
 
 > Si al pulsar Impr Pant se abre la Herramienta Recortes, desactívalo en
@@ -63,13 +100,17 @@ Guardar crea una copia `_editada`; **la captura original no se sobrescribe**.
 - La captura original, sin censurar, sigue en la carpeta de capturas. Bórrala
   desde la Biblioteca si contiene datos que no quieres conservar.
 - El OCR y el análisis ven las censuras aplicadas, no lo que hay debajo.
-- La traducción envía el texto a Google Translate. Nada más sale del equipo
-  salvo que pulses un enlace o una búsqueda.
+- La traducción en línea envía el texto a Google; **Lens envía la imagen**.
+  Nada más sale del equipo salvo que pulses un enlace o una búsqueda.
 
-## OCR y análisis
+## OCR, traducción y análisis
 
-- **Texto** usa el OCR integrado de Windows. Para más idiomas, añádelos en
-  *Configuración → Hora e idioma*. Puede omitir alguna línea: revisa el resultado.
+- **OCR preciso** (predeterminado): PP-OCRv5 latino con OpenVINO, local. La primera vez descarga
+  sus modelos. Para otros alfabetos, elige un idioma en Ajustes (usa el de Windows).
+- **Traducción**: servicios no oficiales de Google. En Ajustes puedes descargar un
+  dos modelos locales OPUS-MT *tc-big* de Helsinki-NLP (CC-BY-4.0), inglés ⇄
+  español, de 235 MB cada uno, que actúan si la línea falla, o siempre.
+- **Lens**: no tiene API oficial; puede dejar de funcionar si Google lo cambia.
 - **Analizar** lee códigos QR. Para reconocer objetos:
   `pip install -r requirements-vision.txt` (descarga grande).
 - **Quitar fondo**: `pip install -r requirements-background.txt`.

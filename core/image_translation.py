@@ -1,0 +1,159 @@
+"""Traducir sobre la imagen: qué bloques de texto hay, sus colores y cómo borrarlos.
+
+El dibujo del texto traducido está en ui/translate_render.py.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from core import translator
+
+_LITERAL = re.compile(r"https?://\S+|www\.\S+|[A-Za-z]:\\\S*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+@dataclass
+class Block:
+    """Un párrafo: sus líneas (cajas x, y, w, h) y su traducción."""
+
+    lines: list                              # [(texto, caja)]
+    translation: str = ""
+    colors: list = field(default_factory=list)   # [(fondo, texto, liso)] en BGR
+    ink: list = field(default_factory=list)      # [(x, y, w, h, píxeles)] por línea
+
+    @property
+    def text(self):
+        return " ".join(t for t, _ in self.lines)
+
+    @property
+    def box(self):
+        left = min(b[0] for _, b in self.lines)
+        top = min(b[1] for _, b in self.lines)
+        right = max(b[0] + b[2] for _, b in self.lines)
+        bottom = max(b[1] + b[3] for _, b in self.lines)
+        return left, top, right - left, bottom - top
+
+
+def _continues(previous, line):
+    """¿`line` es el mismo párrafo que `previous`? Ante la duda, no."""
+    text, (x, y, w, h) = previous
+    following, (nx, ny, nw, nh) = line
+    if not 0.75 < nh / h < 1.33:
+        return False
+    # La altura de la caja no basta para separar un título de su texto: el
+    # ancho medio por letra sí delata otro tamaño.
+    if min(len(text), len(following)) >= 8 and not (
+            0.7 < (nw / len(following)) / (w / len(text)) < 1.4):
+        return False
+    if not -0.4 * h <= ny - (y + h) <= 0.6 * h:
+        return False
+    aligned = abs(nx - x) < 1.2 * h or abs((nx + nw / 2) - (x + w / 2)) < h
+    # Las líneas cortas o que acaban en punto suelen ser elementos de una lista.
+    return aligned and w > 8 * h and not text.rstrip().endswith((".", ":", "!", "?"))
+
+
+def group_blocks(segments):
+    blocks = []
+    for segment in sorted(segments, key=lambda s: (s[1][1], s[1][0])):
+        for block in reversed(blocks):
+            if _continues(block.lines[-1], segment):
+                block.lines.append(segment)
+                break
+        else:
+            blocks.append(Block([segment]))
+    return blocks
+
+
+def translatable(text):
+    return any(c.isalpha() for c in _LITERAL.sub("", text))
+
+
+def keep_literals(original, translated):
+    """Correos y enlaces vuelven tal cual, aunque el traductor los cambie."""
+    literals = iter(_LITERAL.findall(original))
+    return _LITERAL.sub(lambda m: next(literals, m.group()), translated)
+
+
+def translate_blocks(blocks, target, offline=False):
+    """Rellena `translation` y devuelve solo los bloques que cambian."""
+    wanted = [b for b in blocks if translatable(b.text)]
+    if not wanted:
+        return []
+    texts = [b.text for b in wanted]
+    results = translator.translate("\n".join(texts), target, offline).split("\n")
+    if len(results) != len(texts):      # el servicio unió o partió líneas
+        results = [translator.translate(t, target, offline) for t in texts]
+    changed = []
+    for block, result in zip(wanted, results):
+        result = keep_literals(block.text, result)
+        if result.strip() and result.strip().casefold() != block.text.strip().casefold():
+            block.translation = result.strip()
+            changed.append(block)
+    return changed
+
+
+def _padded(image, box):
+    x, y, w, h = box
+    pad = max(2, int(h * 0.12))
+    height, width = image.shape[:2]
+    return (max(0, int(x) - pad), max(0, int(y) - pad),
+            min(width, int(x + w + 0.5) + pad), min(height, int(y + h + 0.5) + pad))
+
+
+def sample_colors(image, box):
+    """(color de fondo, color del texto, fondo liso) de una línea."""
+    x1, y1, x2, y2 = _padded(image, box)
+    region = image[y1:y2, x1:x2].astype(np.int16)
+    ring = np.concatenate([region[:2].reshape(-1, 3), region[-2:].reshape(-1, 3),
+                           region[:, :2].reshape(-1, 3),
+                           region[:, -2:].reshape(-1, 3)])
+    background = np.median(ring, axis=0)
+    # Estricto: un relleno plano sobre un degradado dejaría un parche visible.
+    flat = np.percentile(np.abs(ring - background).max(axis=1), 90) < 8
+    distance = np.abs(region - background).max(axis=2)
+    peak = np.percentile(distance, 99)
+    if peak >= 30:
+        foreground = np.median(region[distance >= 0.7 * peak], axis=0)
+    else:
+        foreground = np.full(3, 0 if background.mean() > 128 else 255)
+    return (tuple(int(v) for v in background),
+            tuple(int(v) for v in foreground), bool(flat))
+
+
+def measure_ink(image, box, background):
+    """(x, y, ancho, alto, píxeles) de los trazos: da tamaño, sitio y grosor."""
+    x1, y1, x2, y2 = _padded(image, box)
+    distance = np.abs(image[y1:y2, x1:x2].astype(np.int16) - background).max(axis=2)
+    peak = np.percentile(distance, 99)
+    mask = distance >= max(30, 0.5 * peak)
+    ys, xs = np.nonzero(mask)
+    if not ys.size:
+        x, y, w, h = box
+        return int(x), int(y), int(w), int(h), 0
+    return (x1 + int(xs.min()), y1 + int(ys.min()), int(np.ptp(xs)) + 1,
+            int(np.ptp(ys)) + 1, int(mask.sum()))
+
+
+def erase(image, blocks):
+    """Copia de la imagen sin el texto de los bloques; anota sus colores."""
+    for block in blocks:
+        block.colors = [sample_colors(image, box) for _, box in block.lines]
+        block.ink = [measure_ink(image, box, color[0])
+                     for (_, box), color in zip(block.lines, block.colors)]
+    result = image.copy()
+    mask = np.zeros(image.shape[:2], np.uint8)
+    for block in blocks:
+        for (_, box), (background, _, flat) in zip(block.lines, block.colors):
+            x1, y1, x2, y2 = _padded(image, box)
+            if flat:
+                result[y1:y2, x1:x2] = background
+            else:           # fondo con textura: rellenar solo los trazos
+                region = image[y1:y2, x1:x2].astype(np.int16)
+                strokes = np.abs(region - background).max(axis=2) > 40
+                mask[y1:y2, x1:x2][strokes] = 255
+    if mask.any():
+        mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+        result = cv2.inpaint(result, mask, 3, cv2.INPAINT_TELEA)
+    return result

@@ -14,6 +14,10 @@ class SingleInstance(QObject):
         self._name = f"{name}-{getpass.getuser()}"
         self._server = None
 
+    @property
+    def name(self):
+        return self._name
+
     def forward(self, text):
         """True si ya había otra instancia y recibió `text`."""
         socket = QLocalSocket()

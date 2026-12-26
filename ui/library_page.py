@@ -1,10 +1,12 @@
 """Biblioteca de capturas: miniaturas, búsqueda y acciones."""
 
+import threading
+from collections import OrderedDict
 from datetime import datetime
 
 from PyQt6.QtCore import (
-    QFile, QFileSystemWatcher, QMimeData, QProcess, QSize, Qt, QTimer, QUrl,
-    pyqtSignal,
+    QFile, QFileSystemWatcher, QItemSelectionModel, QMimeData, QProcess, QSize,
+    Qt, QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
     QDesktopServices, QGuiApplication, QIcon, QImageReader, QKeySequence,
@@ -20,9 +22,11 @@ from ui.pin_window import PinWindow
 from ui.toast import toast
 
 THUMB = QSize(200, 126)
+CACHE_LIMIT = 600
 
 
 def thumbnail(path, size=THUMB):
+    """QImage reducida; se puede llamar fuera del hilo de la interfaz."""
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)
     original = reader.size()
@@ -30,11 +34,13 @@ def thumbnail(path, size=THUMB):
         target = original.scaled(size, Qt.AspectRatioMode.KeepAspectRatio)
         if target.width() < original.width():
             reader.setScaledSize(target)
-    return QPixmap.fromImage(reader.read())
+    return reader.read()
 
 
 class ThumbnailList(QListWidget):
-    """Lista en mosaico que carga miniaturas poco a poco y permite arrastrarlas."""
+    """Lista en mosaico: miniaturas en segundo plano y arrastre a otras apps."""
+
+    _loaded = pyqtSignal(int, str, float, object)
 
     def __init__(self):
         super().__init__()
@@ -47,14 +53,19 @@ class ThumbnailList(QListWidget):
         self.setDragEnabled(True)
         self.setDragDropMode(QListWidget.DragDropMode.DragOnly)
         self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
-        self._cache = {}
-        self._pending = []
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._load_some)
+        self._cache = OrderedDict()     # (ruta, fecha) -> QIcon
+        self._items = {}
+        self._generation = 0
+        self._loaded.connect(self._set_icon)
 
     def set_paths(self, paths):
+        """Rellena la lista conservando la selección y el desplazamiento."""
+        selected = set(self.paths())
+        current = self.currentItem()
+        current = current.data(Qt.ItemDataRole.UserRole) if current else None
+        scroll = self.verticalScrollBar().value()
         self.clear()
-        self._pending = []
+        pending = []
         for path in paths:
             try:
                 stat = path.stat()
@@ -66,24 +77,44 @@ class ThumbnailList(QListWidget):
             item.setToolTip(f"{path.name}\n{stat.st_size / 1024:,.0f} KB")
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
             self.addItem(item)
+            if str(path) == current:
+                self.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
+            item.setSelected(str(path) in selected)
+            self._items[str(path)] = item
             key = (str(path), stat.st_mtime)
             if key in self._cache:
+                self._cache.move_to_end(key)
                 item.setIcon(self._cache[key])
             else:
-                self._pending.append((item, key))
-        self._timer.start(0)
+                pending.append(key)
+        self.doItemsLayout()
+        self.verticalScrollBar().setValue(scroll)
+        if pending:
+            threading.Thread(target=self._load, args=(self._generation, pending),
+                             daemon=True).start()
 
-    def _load_some(self):
-        for item, key in self._pending[:4]:
-            icon = QIcon(thumbnail(key[0]))
-            self._cache[key] = icon
-            item.setIcon(icon)
-        del self._pending[:4]
-        if not self._pending:
-            self._timer.stop()
+    def _load(self, generation, pending):
+        for path, modified in pending:
+            if generation != self._generation:
+                return              # la lista cambió: este trabajo sobra
+            image = thumbnail(path)
+            try:
+                self._loaded.emit(generation, path, modified, image)
+            except RuntimeError:    # la ventana ya no existe
+                return
+
+    def _set_icon(self, generation, path, modified, image):
+        if generation != self._generation or path not in self._items:
+            return
+        icon = QIcon(QPixmap.fromImage(image))
+        self._items[path].setIcon(icon)
+        self._cache[(path, modified)] = icon
+        if len(self._cache) > CACHE_LIMIT:
+            self._cache.popitem(last=False)
 
     def clear(self):
-        self._pending = []      # evita tocar elementos ya destruidos
+        self._generation += 1       # descarta las miniaturas en camino
+        self._items = {}
         super().clear()
 
     def paths(self):
@@ -112,7 +143,7 @@ class LibraryPage(QWidget):
         header.addWidget(title)
         header.addStretch()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar por nombre o fecha (AAAAMMDD)")
+        self.search.setPlaceholderText("Buscar por nombre o fecha (DD/MM/AAAA)")
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(280)
         header.addWidget(self.search)

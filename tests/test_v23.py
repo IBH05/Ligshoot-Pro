@@ -1,0 +1,124 @@
+"""Pruebas de la 2.3: traducir sobre la imagen y censurar datos sensibles."""
+
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np  # noqa: E402
+from PyQt6.QtCore import Qt  # noqa: E402
+
+from test_v22 import OverlayCase, app  # noqa: E402  (prepara también sys.path)
+
+from core import image_translation, ocr_engine, privacy, translator  # noqa: E402
+
+LINE = ("Please update your payment method", (20, 20, 250, 18))
+
+
+def found(*segments):
+    return {"text": "\n".join(t for t, _ in segments),
+            "boxes": [b for _, b in segments], "segments": list(segments), "words": list(segments)}
+
+
+class TestBlocks(unittest.TestCase):
+    def test_wrapped_paragraph_is_one_block_but_menu_items_are_not(self):
+        blocks = image_translation.group_blocks([
+            LINE, ("to keep your access.", (20, 41, 150, 18)),
+            ("File", (400, 20, 30, 18)), ("Edit", (400, 41, 30, 18))])
+        self.assertEqual(sorted(len(b.lines) for b in blocks), [1, 1, 2])
+
+    def test_columns_on_the_same_row_stay_apart(self):
+        pieces = [("Name", (10, 10, 50, 16)), ("Total", (300, 10, 50, 16))]
+        self.assertEqual(len(ocr_engine.join_rows(pieces)), 1)
+        self.assertEqual(len(ocr_engine.join_rows(pieces, max_gap=1.2)), 2)
+
+    def test_erase_rebuilds_the_background(self):
+        image = np.full((60, 200, 3), (40, 30, 20), np.uint8)
+        image[24:34, 40:150] = (240, 240, 240)
+        block = image_translation.Block([("Hola", (38, 22, 114, 14))])
+        clean = image_translation.erase(image, [block])
+        self.assertTrue((clean == (40, 30, 20)).all())
+        background, foreground, flat = block.colors[0]
+        self.assertEqual((background, foreground, flat),
+                         ((40, 30, 20), (240, 240, 240), True))
+
+    def test_mismatched_line_count_translates_one_by_one(self):
+        blocks = [image_translation.Block([(t, (0, 0, 9, 9))])
+                  for t in ("one", "two", "www.example.com", "2026")]
+        with mock.patch.object(translator, "translate",
+                               lambda text, *_: "x " + text.replace("\n", " ")):
+            changed = image_translation.translate_blocks(blocks, "es")
+        self.assertEqual([b.translation for b in changed], ["x one", "x two"])
+
+
+class TestLiterals(unittest.TestCase):
+    def test_emails_and_links_survive_translation(self):
+        kept = image_translation.keep_literals(
+            "Write to help@example.com or https://a.io/x",
+            "Escribe a ayuda@example.com o https://a.io/equis")
+        self.assertEqual(kept, "Escribe a help@example.com o https://a.io/x")
+        self.assertFalse(image_translation.translatable("help@example.com"))
+
+
+class TestPrivacy(unittest.TestCase):
+    def test_detects_personal_data_and_ignores_ordinary_text(self):
+        for text in ("escribe a ana@ejemplo.com", "Tel. +34 612 345 678",
+                     "4111 1111 1111 1111", "ES91 2100 0418 4502 0005 1332",
+                     "password: hunter2", "IP 192.168.1.10", "DNI 12345678Z"):
+            self.assertTrue(privacy.is_sensitive(text), text)
+        for text in ("Total: 1.249,90 €", "26/12/2026 09:41:24",
+                     "versión 2.3.0", "Eliminar 24 archivos", "1920 x 1080"):
+            self.assertFalse(privacy.is_sensitive(text), text)
+
+
+class SmartCase(OverlayCase):
+    def wait(self):
+        deadline = time.time() + 5
+        while getattr(self.tools.canvas, "busy", False) and time.time() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+
+    def press(self, key, shift=False):
+        modifiers = Qt.KeyboardModifier.ControlModifier
+        if shift:
+            modifiers |= Qt.KeyboardModifier.ShiftModifier
+        self.key(key, modifiers)
+        self.wait()
+
+
+class TestTranslateOnImage(SmartCase):
+    def test_paints_over_toggles_back_and_is_captured(self):
+        with mock.patch.object(ocr_engine, "recognize",
+                               lambda *a, **k: found(LINE)), \
+                mock.patch.object(translator, "translate",
+                                  lambda *a: "Actualiza tu método de pago"):
+            self.press(Qt.Key.Key_T, shift=True)
+            translated = self.tools.canvas.base.copy()
+            self.assertFalse((translated == 255).all())
+            self.assertEqual(self.tools.action_buttons["translate"].text(),
+                             "Original")
+            self.press(Qt.Key.Key_T, shift=True)
+            self.assertTrue((self.tools.canvas.base == 255).all())
+            self.press(Qt.Key.Key_T, shift=True)
+        self.press(Qt.Key.Key_C)
+        self.assertTrue(np.array_equal(self.result[0], translated))
+        self.assertTrue(self.session.modified)
+
+
+class TestCensorSensitive(SmartCase):
+    def test_adds_undoable_blocks_over_sensitive_lines_only(self):
+        lines = found(LINE, ("ana@ejemplo.com", (20, 80, 130, 18)))
+        with mock.patch.object(ocr_engine, "recognize", lambda *a, **k: lines):
+            self.press(Qt.Key.Key_H)
+        items = self.tools.canvas.items_list
+        self.assertEqual([i.kind for i in items], ["redact"])
+        self.assertTrue(items[0].rect().contains(80, 89))
+        self.press(Qt.Key.Key_Z)
+        self.assertEqual(self.tools.canvas.items_list, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -58,9 +58,12 @@ def list_images(folder, query=""):
     found = []
     try:
         for path in Path(folder).iterdir():
-            if (path.suffix.lower() in IMAGE_EXTENSIONS and path.is_file()
-                    and query in path.name.lower()):
-                found.append((path.stat().st_mtime, path))
+            if path.suffix.lower() not in IMAGE_EXTENSIONS or not path.is_file():
+                continue
+            modified = path.stat().st_mtime
+            shown = datetime.fromtimestamp(modified).strftime("%d/%m/%Y %H:%M")
+            if query in path.name.lower() or query in shown:
+                found.append((modified, path))
     except OSError:
         return []
     return [path for _, path in sorted(found, reverse=True)]

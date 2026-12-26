@@ -1,14 +1,14 @@
 """Ventana principal: Inicio, Biblioteca y Ajustes."""
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QIcon, QKeySequence, QShortcut
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidgetItem,
+    QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QMainWindow, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from config import APP_NAME, HOTKEYS, IMAGE_EXTENSIONS
-from core import library
+from config import APP_NAME, IMAGE_EXTENSIONS
+from core import hotkeys, library
 from ui import icons
 from ui.library_page import LibraryPage, ThumbnailList
 from ui.settings_page import SettingsPage
@@ -185,15 +185,18 @@ class MainWindow(QMainWindow):
         elif index == 1:
             self.library_page.refresh()
 
-    def set_hotkey_status(self, registered):
-        label = HOTKEYS[self.settings.get("hotkey")][0]
-        warning = ("" if registered else
-                   f"No se pudo activar «{label}»: otro programa lo está usando. "
-                   "Elige otro atajo en Ajustes.")
+    def set_hotkey_status(self, failed):
+        """`failed`: atajos que Windows no dejó registrar."""
+        warning = "" if not failed else (
+            f"No se pudo activar «{', '.join(failed)}»: otro programa lo está "
+            "usando. Elige otro atajo en Ajustes.")
         self.settings_page.hotkey_warning.setText(warning)
         self.settings_page.hotkey_warning.setVisible(bool(warning))
-        self.hotkey_label.setText(
-            warning or f"Pulsa {label} desde cualquier programa.")
+        value = self.settings.get("hotkey")
+        ready = (f"Pulsa {hotkeys.label(value)} desde cualquier programa."
+                 if hotkeys.parse(value) else
+                 "Sin atajo de captura: puedes asignarlo en Ajustes.")
+        self.hotkey_label.setText(warning or ready)
 
     def _setting_changed(self, key):
         if key == "save_dir":

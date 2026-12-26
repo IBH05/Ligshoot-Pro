@@ -1,8 +1,8 @@
-# QuickSnap 2.0 · Windows 10/11 · Python 3.10+
+# QuickSnap 2.5 · Windows 10/11 · Python 3.10+
 PyQt6>=6.6,<7
 mss>=9.0
 numpy>=1.26
-opencv-python>=4.9
+opencv-python-headless>=4.9
 
 # OCR nativo de Windows
 winrt-runtime>=3.0
@@ -13,7 +13,13 @@ winrt-Windows.Graphics.Imaging>=3.0
 winrt-Windows.Media.Ocr>=3.0
 winrt-Windows.Storage.Streams>=3.0
 
-# Traducción
-deep-translator>=1.11.4
+# OCR preciso (PP-OCRv5 latino)
+rapidocr>=3.10
+onnxruntime>=1.17
+openvino>=2025.0
 
-# Opcionales: requirements-vision.txt (Lens) y requirements-background.txt
+# Traducción sin internet
+ctranslate2>=4.5
+sentencepiece>=0.2
+
+# Opcionales: requirements-vision.txt y requirements-background.txt

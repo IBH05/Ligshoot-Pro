@@ -1,7 +1,7 @@
 """Captura fijada: flota sobre las demás ventanas."""
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QGuiApplication, QKeySequence, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QMenu, QWidget
 
 from ui.qt_utils import to_qimage
@@ -11,7 +11,8 @@ _pins = set()
 
 
 class PinWindow(QWidget):
-    def __init__(self, image):
+    def __init__(self, image, position=None):
+        """`position` es (x, y) de pantalla; sin ella se centra."""
         super().__init__(None, Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -22,9 +23,12 @@ class PinWindow(QWidget):
                          screen.height() * 0.6 * self.ratio / self.pixmap.height())
         self._drag = None
         self._resize()
-        self.move(screen.center() - self.rect().center())
+        if position is None:
+            self.move(screen.center() - self.rect().center())
+        else:
+            self.move(*position)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
-        self.setToolTip("Arrastra para mover · rueda para escalar · Esc para cerrar")
+        self.setToolTip("Arrastra para mover · rueda para escalar · Ctrl+C copia · Esc cierra")
         _pins.add(self)
         self.destroyed.connect(lambda _=None, pin=self: _pins.discard(pin))
 
@@ -61,6 +65,8 @@ class PinWindow(QWidget):
     def keyPressEvent(self, event):  # noqa: N802
         if event.key() == Qt.Key.Key_Escape:
             self.close()
+        elif event.matches(QKeySequence.StandardKey.Copy):
+            QGuiApplication.clipboard().setPixmap(self.pixmap)
 
     def contextMenuEvent(self, event):  # noqa: N802
         menu = QMenu(self)

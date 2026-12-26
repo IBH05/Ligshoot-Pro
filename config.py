@@ -3,22 +3,23 @@
 from pathlib import Path
 
 APP_NAME = "QuickSnap"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.8.0"
 ORGANIZATION = "QuickSnap"
 
 BASE_DIR = Path(__file__).resolve().parent
 SCREENSHOT_PREFIX = "quicksnap"
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 
-# Atajos globales disponibles: clave -> (etiqueta, modificadores Win32, tecla virtual)
+# Modificadores y teclas de Win32 para los atajos globales
 MOD_ALT, MOD_CONTROL, MOD_SHIFT = 0x0001, 0x0002, 0x0004
 VK_SNAPSHOT = 0x2C
-HOTKEYS = {
-    "print": ("Impr Pant", 0, VK_SNAPSHOT),
-    "ctrl_print": ("Ctrl + Impr Pant", MOD_CONTROL, VK_SNAPSHOT),
-    "ctrl_shift_s": ("Ctrl + Shift + S", MOD_CONTROL | MOD_SHIFT, ord("S")),
-    "ctrl_shift_x": ("Ctrl + Shift + X", MOD_CONTROL | MOD_SHIFT, ord("X")),
-    "ctrl_alt_a": ("Ctrl + Alt + A", MOD_CONTROL | MOD_ALT, ord("A")),
+# Valores guardados por la 2.0, anteriores a los atajos personalizables.
+LEGACY_HOTKEYS = {
+    "print": f"0:{VK_SNAPSHOT}",
+    "ctrl_print": f"{MOD_CONTROL}:{VK_SNAPSHOT}",
+    "ctrl_shift_s": f"{MOD_CONTROL | MOD_SHIFT}:{ord('S')}",
+    "ctrl_shift_x": f"{MOD_CONTROL | MOD_SHIFT}:{ord('X')}",
+    "ctrl_alt_a": f"{MOD_CONTROL | MOD_ALT}:{ord('A')}",
 }
 
 ZOOM_MIN = 0.05

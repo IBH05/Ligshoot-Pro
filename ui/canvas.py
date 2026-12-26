@@ -1,5 +1,6 @@
 """Lienzo del editor: zoom, desplazamiento, herramientas y selección."""
 
+import numpy as np
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QUndoStack,
@@ -53,6 +54,8 @@ class Canvas(QGraphicsView):
     color_picked = pyqtSignal(str)
     region_selected = pyqtSignal(object)       # (x1, y1, x2, y2) para OCR
     crop_pending = pyqtSignal(bool)
+    text_changed = pyqtSignal()                # capa de texto o selección
+    text_needed = pyqtSignal()                 # hay que leer la imagen
 
     def __init__(self, image, parent=None):
         super().__init__(parent)
@@ -68,9 +71,14 @@ class Canvas(QGraphicsView):
 
         self.base = None
         self.base_version = 0
+        self.tool = "arrow"
+        self.reading = False
+        self.text_selection = None      # ((línea, col), (línea, col))
+        self._layers = []               # [(imagen, TextLayer)]
+        self._layer = None              # la de la imagen actual
+        self.busy = False       # traducción o censura en curso: no exportar
         self.items_list = []
         self.selected = None
-        self.tool = "arrow"
         self.style = {"color": "#ff3b30", "width": 4, "filled": False,
                       "font_size": 24}
         self.lasso = False
@@ -112,9 +120,65 @@ class Canvas(QGraphicsView):
             for item in self.items_list:
                 item.translate(*shift)
         self.text_boxes = []
+        self._use_layer()
         if resized:
             self.fit()
         self.viewport().update()
+
+    # -- texto seleccionable --------------------------------------------
+    def remember_text(self, image, layer):
+        self._layers = [(i, l) for i, l in self._layers if i is not image][-3:]
+        self._layers.append((image, layer))
+        self._use_layer()
+
+    def _use_layer(self):
+        self.text_selection = None
+        self._layer = next(
+            (layer for image, layer in reversed(self._layers)
+             if image.shape == self.base.shape and np.array_equal(image, self.base)),
+            None)
+        if self._layer is None and self.tool == "textsel":
+            self.text_needed.emit()
+        self.text_changed.emit()
+
+    def text_layer(self):
+        """La capa de la imagen actual, sin lo que se haya censurado."""
+        if self._layer is None:
+            return None
+        return self._layer.without(
+            [i.rect() for i in self.items_list if i.kind in CENSORS])
+
+    def has_text(self):
+        layer = self.text_layer()
+        return bool(layer and layer.lines)
+
+    def selecting(self):
+        return self._mode == "textsel"
+
+    def selected_text(self):
+        layer = self.text_layer()
+        return layer.text(self.text_selection) if layer else ""
+
+    def all_text(self):
+        layer = self.text_layer()
+        return layer.text(layer.everything()) if layer else ""
+
+    def select_all_text(self):
+        layer = self.text_layer()
+        self.text_selection = layer.everything() if layer else None
+        self._text_updated()
+
+    def selection_area(self):
+        layer = self.text_layer()
+        rects = layer.rects(self.text_selection) if layer else []
+        area = QRectF()
+        for rect in rects:
+            area = area.united(rect)
+        return area if rects else None
+
+    def _text_updated(self):
+        self.viewport().update()
+        self.text_changed.emit()
 
     def source(self):
         return self.base, self.base_version
@@ -134,7 +198,9 @@ class Canvas(QGraphicsView):
         self.items_changed()
 
     def items_changed(self):
+        self.text_selection = None      # una censura pudo cambiar lo legible
         self.viewport().update()
+        self.text_changed.emit()
 
     def _after_history(self, _index):
         self.selection_changed.emit(self.selected)
@@ -174,14 +240,18 @@ class Canvas(QGraphicsView):
         self.tool = tool
         if tool != "select":
             self.select(None)
+        self.text_selection = None
         self._apply_cursor()
+        if tool == "textsel" and self._layer is None:
+            self.text_needed.emit()
+        self._text_updated()
 
     def _apply_cursor(self):
         if self._space:
             shape = Qt.CursorShape.OpenHandCursor
         elif self.tool == "select":
             shape = Qt.CursorShape.ArrowCursor
-        elif self.tool == "text":
+        elif self.tool in ("text", "textsel"):
             shape = Qt.CursorShape.IBeamCursor
         else:
             shape = Qt.CursorShape.CrossCursor
@@ -293,9 +363,12 @@ class Canvas(QGraphicsView):
             f"QPlainTextEdit {{ background: rgba(20,22,28,215); color: white;"
             f" font-size: {font.pixelSize()}px; border: 1px solid #5b8cff; }}")
         where = self.mapFromScene(anchor)
-        editor.move(where)
-        editor.resize(max(220, min(520, self.viewport().width() - where.x())),
-                      max(70, int(font.pixelSize() * 3)))
+        area = self.viewport().size()
+        width = min(area.width(), max(220, min(520, area.width() - where.x())))
+        height = min(area.height(), max(70, int(font.pixelSize() * 3)))
+        editor.move(max(0, min(where.x(), area.width() - width)),
+                    max(0, min(where.y(), area.height() - height)))
+        editor.resize(width, height)
         editor.done.connect(self.commit_text)
         self._editor, self._editing_item = editor, item
         self._text_anchor = anchor
@@ -347,6 +420,9 @@ class Canvas(QGraphicsView):
     def press(self, point):
         self._origin = point
         self.text_boxes = []
+        if self.tool == "textsel":
+            self._start_selection(point)
+            return
         inside = self.scene().sceneRect().contains(point)
 
         if self.selected is not None:
@@ -377,18 +453,29 @@ class Canvas(QGraphicsView):
             self.undo_stack.push(AddItem(self, item, "Paso"))
             self.select(item)
         elif self.tool == "eyedropper":
-            b, g, r = (int(v) for v in self.base[int(point.y()), int(point.x())])
+            # El borde derecho e inferior cuentan como "dentro" de la escena.
+            height, width = self.base.shape[:2]
+            row = min(height - 1, max(0, int(point.y())))
+            column = min(width - 1, max(0, int(point.x())))
+            b, g, r = (int(v) for v in self.base[row, column])
             self.color_picked.emit(f"#{r:02x}{g:02x}{b:02x}")
         elif self.tool == "erase":
             self._mode, self._stroke = "stroke", [(point.x(), point.y())]
-        elif self.tool == "ocr":
-            self._mode, self._region = "region", QRectF(point, point)
         elif self.tool in DRAG_TOOLS:
             self.select(None)
             data = {"points": [(point.x(), point.y())] * 2, **self.style}
             self._draft = Annotation(self.tool, data, self.source)
             self.scene().addItem(self._draft)
             self._mode = "draw"
+
+    def _start_selection(self, point):
+        layer = self.text_layer()
+        position = layer.position(point) if layer else None
+        self.text_selection = None
+        if position is not None:
+            self._mode = "textsel"
+            self._anchor = position
+        self._text_updated()
 
     def mouseMoveEvent(self, event):  # noqa: N802
         if self._mode == "pan":
@@ -405,6 +492,14 @@ class Canvas(QGraphicsView):
 
     def drag(self, point, constrain=False):
         if self._mode is None:
+            return
+        if self._mode == "textsel":
+            layer = self.text_layer()
+            position = layer.position(point) if layer else None
+            if position is not None:
+                self.text_selection = ((self._anchor, position)
+                                       if position != self._anchor else None)
+                self._text_updated()
             return
         if constrain and self._mode == "draw" and self.tool != "pen":
             point = self._constrained(point)
@@ -468,6 +563,8 @@ class Canvas(QGraphicsView):
                     EditItem(self, self.selected, self._before, after))
         elif mode == "stroke":
             self._erase()
+        elif mode == "textsel":
+            self._text_updated()
         elif mode == "region":
             rect = self._region.normalized() & self.scene().sceneRect()
             self._region = None
@@ -490,8 +587,23 @@ class Canvas(QGraphicsView):
     def brush_size(self):
         return self.style["width"] * 6
 
+    def double_click_text(self, point):
+        """Doble clic: la palabra; otro más: la línea."""
+        layer = self.text_layer()
+        position = layer.position(point) if layer else None
+        if position is None:
+            return
+        word = layer.word_at(position)
+        self.text_selection = (layer.line_at(position)
+                               if self.text_selection == word else word)
+        self._mode = None
+        self._text_updated()
+
     def mouseDoubleClickEvent(self, event):  # noqa: N802
         point = self.mapToScene(event.position().toPoint())
+        if self.tool == "textsel":
+            self.double_click_text(point)
+            return
         item = self.item_at(point)
         if item and item.kind == "text" and self.tool in ("select", "text"):
             self.begin_text(point, item)
@@ -528,6 +640,9 @@ class Canvas(QGraphicsView):
             self.cancel_crop()
         elif self.selected is not None:
             self.select(None)
+        elif self.text_selection is not None:
+            self.text_selection = None
+            self._text_updated()
         elif self.text_boxes:
             self.text_boxes = []
             self.viewport().update()
@@ -611,6 +726,20 @@ class Canvas(QGraphicsView):
             painter.setPen(cosmetic(accent, 1))
             painter.setBrush(fill)
             painter.drawRect(box)
+
+        layer = self.text_layer() if self.tool == "textsel" else None
+        if layer is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            hint = QColor(accent)
+            hint.setAlpha(28)           # se ve qué se puede seleccionar
+            painter.setBrush(hint)
+            for line in layer.lines:
+                painter.drawRoundedRect(line.rect, 2, 2)
+            chosen = QColor(accent)
+            chosen.setAlpha(105)
+            painter.setBrush(chosen)
+            for box in layer.rects(self.text_selection):
+                painter.drawRect(box)
 
         if self.selected is not None and self._editor is None:
             painter.setPen(cosmetic(accent, 1, Qt.PenStyle.DashLine))

@@ -64,6 +64,8 @@ class TestCanvas(unittest.TestCase):
         self.assertEqual(self.canvas.items_list, [])
 
     def test_move_and_resize(self):
+        # Un píxel de imagen por píxel lógico, sea cual sea la escala.
+        self.canvas.set_zoom(self.canvas.devicePixelRatioF())
         item = self.draw("rect")
         self.canvas.set_tool("select")
         drag(self.canvas, (20, 37), (50, 57))     # borde, lejos de tiradores

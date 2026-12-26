@@ -1,0 +1,152 @@
+"""Traducción local inglés ⇄ español con OPUS-MT tc-big (CTranslate2).
+
+Modelos de Helsinki-NLP (licencia CC-BY-4.0), convertidos a CTranslate2 int8.
+Se descargan de una versión fija y se comprueba la huella de cada archivo.
+"""
+
+import hashlib
+import importlib.util
+import json
+import re
+import shutil
+import threading
+import urllib.request
+
+from core.settings import data_dir
+
+_URL = "https://huggingface.co/CristianRojaas/{repo}/resolve/{revision}/{name}"
+# idioma de destino -> (origen, repositorio, revisión, {archivo: sha256})
+MODELS = {
+    "es": ("en", "opus-mt-tc-big-en-es-ct2-int8",
+           "e0286eb9e04e953265a7c1f45562f7ee8d77a18c", {
+               "model.bin": "bd11ca371fb16da7e9a79602d472c16e339af94d8f71a9927a118a781726a11e",
+               "config.json": "6bbca4937a83db5052caba2af3fe3ffbed7304c9e23c6b2bbf2dc360e937930f",
+               "shared_vocabulary.json": "c7a6f1e3f43c2bff87035785f00792c3daeb079272263e4f5715b720c3269065",
+               "source.spm": "b1763341d3a71262ed5aacc3f8287d3c3c2f2ae82295e11d03aea80879c98009",
+               "target.spm": "c70086dcac73d9c759cca0b5f195a073033906dcd29433d6c5fe74e66b2cc8da"}),
+    "en": ("es", "opus-mt-tc-big-es-en-ct2-int8",
+           "ef46e61af1021c16b0d6808935b8fe76ef477a03", {
+               "model.bin": "9e0c91c22413fa6189e0bbb2a19736e5f5d5d39c7d52268d588fb09a23aae66c",
+               "config.json": "6bbca4937a83db5052caba2af3fe3ffbed7304c9e23c6b2bbf2dc360e937930f",
+               "shared_vocabulary.json": "9079b872ce91bd50f78b7eca04e6fe72ff295a7ef2c726d177b43b23aeb6d126",
+               "source.spm": "0a23783d3c79054e9033fa55aaaeeeb6513cf712063ea87b4eeff5014ee49134",
+               "target.spm": "e8ba58a95c4029a5c5a16c43f6784ee30fe197a1766bf2dbacc9f9b255f9361e"}),
+}
+MODEL_MB = 235      # cada sentido
+NAMES = {"es": "inglés → español", "en": "español → inglés"}
+# Los modelos traducen frase a frase: varias juntas pueden perder alguna.
+_SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÁÉÍÓÚÑ¿¡\"'])")
+# Para no "traducir" lo que ya está en el idioma de destino.
+_WORDS = {
+    "es": frozenset("el la los las un una de del que y en para por con se su tu es "
+                    "está al lo más sin sobre como este esta".split()),
+    "en": frozenset("the a an of to and in for is are with your you this that on "
+                    "be it not from was were will can".split()),
+}
+_PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
+_loaded = {}
+_lock = threading.Lock()
+
+
+def folder(target):
+    return data_dir() / "models" / f"opus_{MODELS[target][0]}_{target}"
+
+
+def supported():
+    return all(importlib.util.find_spec(n) for n in ("ctranslate2", "sentencepiece"))
+
+
+def installed(target):
+    return (target in MODELS and supported()
+            and all((folder(target) / name).is_file() for name in MODELS[target][3]))
+
+
+def download(target, progress=None):
+    """Descarga e instala un sentido. Llamar fuera del hilo de la interfaz."""
+    _source, repo, revision, files = MODELS[target]
+    destination = folder(target)
+    temp = destination.with_name(destination.name + ".tmp")
+    shutil.rmtree(temp, ignore_errors=True)
+    temp.mkdir(parents=True)
+    done = 0
+    try:
+        for name, expected in files.items():
+            request = urllib.request.Request(
+                _URL.format(repo=repo, revision=revision, name=name),
+                headers={"User-Agent": "QuickSnap"})
+            digest = hashlib.sha256()
+            with urllib.request.urlopen(request, timeout=60) as response, \
+                    (temp / name).open("wb") as out:
+                while block := response.read(1 << 20):
+                    out.write(block)
+                    digest.update(block)
+                    done += len(block)
+                    if progress:
+                        progress(min(99, done * 100 // (MODEL_MB * 1024 * 1024)))
+            if digest.hexdigest() != expected:
+                raise RuntimeError("El archivo descargado no es el esperado.")
+        shutil.rmtree(destination, ignore_errors=True)
+        temp.rename(destination)
+    except OSError as exc:
+        raise RuntimeError("No se pudo descargar el modelo de traducción.") from exc
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def _load(target):
+    if target not in _loaded:
+        import ctranslate2
+        import sentencepiece
+        path = folder(target)
+        json.loads((path / "config.json").read_text(encoding="utf-8"))
+        _loaded[target] = (
+            ctranslate2.Translator(str(path), compute_type="int8", intra_threads=4),
+            sentencepiece.SentencePieceProcessor(model_file=str(path / "source.spm")),
+            sentencepiece.SentencePieceProcessor(model_file=str(path / "target.spm")))
+    return _loaded[target]
+
+
+def language_of(line):
+    """"es", "en" o "" si la línea no da pistas suficientes."""
+    words = re.findall(r"[^\W\d_]+", line.lower())
+    spanish = sum(w in _WORDS["es"] for w in words) + len(re.findall("[áéíóúñ¿¡]", line.lower()))
+    english = sum(w in _WORDS["en"] for w in words)
+    if spanish == english:
+        return ""
+    return "es" if spanish > english else "en"
+
+
+def _pending(lines, target):
+    """Qué líneas hay que pasar por el modelo."""
+    guesses = [language_of(line) for line in lines]
+    source = MODELS[target][0]
+    # Las líneas sin pistas siguen a la mayoría del texto.
+    mostly_done = guesses.count(target) > guesses.count(source)
+    return [bool(re.search(r"[^\W\d_]", line)) and not _PATH.match(line)
+            and guess != target and not (mostly_done and not guess)
+            for line, guess in zip(lines, guesses)]
+
+
+def translate(text, target="es"):
+    """Traduce conservando las líneas; el origen es el idioma contrario."""
+    original = [line.strip() for line in text.split("\n")]
+    pending = _pending(original, target)
+    if not any(pending):
+        return text
+    # En mayúsculas el modelo se equivoca: se traduce en minúsculas.
+    shouting = [line.isupper() and sum(c.isalpha() for c in line) > 3
+                for line in original]
+    lines = [_SENTENCE.split(line.capitalize() if loud else line) if wanted else []
+             for line, wanted, loud in zip(original, pending, shouting)]
+    with _lock:
+        translator, source, output = _load(target)
+        batch = [source.encode(s, out_type=str) + ["</s>"]
+                 for sentences in lines for s in sentences]
+        results = translator.translate_batch(batch, beam_size=4,
+                                             replace_unknowns=True)
+        translated = iter([output.decode(r.hypotheses[0]) for r in results])
+    done = []
+    for line, sentences, loud in zip(original, lines, shouting):
+        result = " ".join(next(translated) for _ in sentences) if sentences else line
+        done.append(result.upper() if loud and sentences else result)
+    return "\n".join(done)
