@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "QuickSnap Prototipo",
+  "version": "0.1.0",
+  "identifier": "com.quicksnap.prototipo",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "QuickSnap (prototipo)", "width": 920, "height": 660, "minWidth": 720, "minHeight": 520 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' shot: http://shot.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
+}

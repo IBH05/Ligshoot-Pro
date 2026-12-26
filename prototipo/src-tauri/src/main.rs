@@ -1,0 +1,465 @@
+// Sin consola en la versión final.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod frame;
+mod platform;
+mod selection;
+
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use frame::Frame;
+use selection::{Drag, Rect};
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+const HOTKEY: &str = "Ctrl+Shift+X";
+/// Si en este tiempo no se ve el overlay, algo falló: no se deja la pantalla tomada.
+const WATCHDOG: Duration = Duration::from_secs(4);
+const HISTORY: usize = 50;
+
+#[derive(Default)]
+struct Session {
+    id: u32,
+    frame: Option<Frame>,
+    monitors: Vec<Rect>,
+    drag: Drag,
+    started: Option<Instant>,
+    capture_ms: u64,
+    visible_ms: Option<u64>,
+}
+
+#[derive(Default)]
+struct Shared {
+    session: Session,
+    last: Option<Frame>,
+    reports: Vec<Report>,
+    hotkey_error: Option<String>,
+}
+
+type Store = Mutex<Shared>;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    id: u32,
+    width: i32,
+    height: i32,
+    capture_ms: u64,
+    visible_ms: Option<u64>,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct Shot {
+    id: u32,
+    monitors: Vec<Rect>,
+}
+
+#[derive(Clone, Serialize)]
+struct Selection {
+    cursor: (i32, i32),
+    rect: Option<Rect>,
+    dragging: bool,
+    pending: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    hotkey: &'static str,
+    hotkey_error: Option<String>,
+    memory_mb: Option<u64>,
+    reports: Vec<Report>,
+}
+
+fn lock(app: &AppHandle) -> MutexGuard<'_, Shared> {
+    app.state::<Store>()
+        .inner()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn overlay(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
+    let label = format!("overlay-{index}");
+    if let Some(window) = app.get_webview_window(&label) {
+        return Ok(window);
+    }
+    WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+        .title("Selección")
+        .visible(false)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .build()
+}
+
+fn monitors(app: &AppHandle) -> Result<Vec<Rect>, String> {
+    let found = app.available_monitors().map_err(|e| e.to_string())?;
+    Ok(found
+        .iter()
+        .map(|m| Rect {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width as i32,
+            height: m.size().height as i32,
+        })
+        .collect())
+}
+
+/// Crea (ocultos) los overlays que falten y los coloca sobre cada monitor.
+fn prepare(app: &AppHandle, monitors: &[Rect]) -> tauri::Result<()> {
+    for (index, m) in monitors.iter().enumerate() {
+        let window = overlay(app, index)?;
+        let position = PhysicalPosition::new(m.x, m.y);
+        window.set_position(position)?;
+        window.set_size(PhysicalSize::new(m.width as u32, m.height as u32))?;
+        // Al cambiar de monitor cambia la escala: se vuelve a colocar.
+        window.set_position(position)?;
+    }
+    Ok(())
+}
+
+fn start_capture(app: &AppHandle) -> Result<(), String> {
+    let started = Instant::now();
+    if lock(app).session.frame.is_some() {
+        close(app); // repetir el atajo cancela
+        return Ok(());
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        if main.is_focused().unwrap_or(false) {
+            let _ = main.hide();
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let monitors = monitors(app)?;
+    let area = selection::union(&monitors).ok_or("No hay monitores")?;
+    let before = Instant::now();
+    let frame = platform::grab(area)?;
+    let capture_ms = before.elapsed().as_millis() as u64;
+    prepare(app, &monitors).map_err(|e| e.to_string())?;
+
+    let id = {
+        let mut shared = lock(app);
+        let id = shared.session.id + 1;
+        shared.session = Session {
+            id,
+            frame: Some(frame),
+            monitors: monitors.clone(),
+            started: Some(started),
+            capture_ms,
+            ..Default::default()
+        };
+        id
+    };
+    app.emit("shot", Shot { id, monitors })
+        .map_err(|e| e.to_string())?;
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(WATCHDOG);
+        let stuck = {
+            let shared = lock(&handle);
+            shared.session.id == id
+                && shared.session.frame.is_some()
+                && shared.session.visible_ms.is_none()
+        };
+        if stuck {
+            close(&handle);
+            fail(&handle, "La pantalla de selección no llegó a abrirse");
+        }
+    });
+    Ok(())
+}
+
+fn fail(app: &AppHandle, message: &str) {
+    {
+        let mut shared = lock(app);
+        let id = shared.session.id;
+        shared.reports.push(Report {
+            id,
+            width: 0,
+            height: 0,
+            capture_ms: 0,
+            visible_ms: None,
+            path: None,
+            error: Some(message.to_owned()),
+        });
+    }
+    show_main(app);
+}
+
+fn close(app: &AppHandle) {
+    let count = {
+        let mut shared = lock(app);
+        shared.session.frame = None;
+        shared.session.monitors.len()
+    };
+    for index in 0..count {
+        if let Some(window) = app.get_webview_window(&format!("overlay-{index}")) {
+            let _ = window.hide();
+        }
+    }
+    let _ = app.emit("closed", ());
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    let _ = app.emit("changed", ());
+}
+
+fn save(frame: &Frame, app: &AppHandle) -> Result<String, String> {
+    let folder = app
+        .path()
+        .picture_dir()
+        .map_err(|e| e.to_string())?
+        .join("QuickSnap prototipo");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let path = folder.join(format!("captura_{stamp}.png"));
+    std::fs::write(&path, frame.png()?).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}
+
+fn copy(frame: &Frame) -> Result<(), String> {
+    let image = arboard::ImageData {
+        width: frame.rect.width as usize,
+        height: frame.rect.height as usize,
+        bytes: frame.rgba().into(),
+    };
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_image(image))
+        .map_err(|e| format!("No se pudo copiar: {e}"))
+}
+
+// Los comandos `async` corren fuera del hilo de la interfaz, que es lo que
+// necesita Windows para poder crear ventanas desde ellos.
+#[tauri::command]
+async fn capture(app: AppHandle) {
+    if let Err(error) = start_capture(&app) {
+        fail(&app, &error);
+    }
+}
+
+#[tauri::command]
+async fn ready(app: AppHandle, id: u32, index: usize) {
+    {
+        let shared = lock(&app);
+        if shared.session.id != id || shared.session.frame.is_none() {
+            return;
+        }
+    }
+    let Some(window) = app.get_webview_window(&format!("overlay-{index}")) else {
+        return;
+    };
+    let _ = window.show();
+    let cursor = platform::cursor();
+    let under_cursor = {
+        let mut shared = lock(&app);
+        let session = &mut shared.session;
+        let elapsed = session.started.map(|t| t.elapsed().as_millis() as u64);
+        // El dato que cuenta es cuando se ve el último monitor.
+        session.visible_ms = elapsed.max(session.visible_ms);
+        session
+            .monitors
+            .get(index)
+            .is_some_and(|m| m.contains(cursor))
+    };
+    if under_cursor {
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn painted(app: AppHandle, id: u32) {
+    let mut shared = lock(&app);
+    let session = &mut shared.session;
+    if session.id == id {
+        let elapsed = session.started.map(|t| t.elapsed().as_millis() as u64);
+        session.visible_ms = elapsed.max(session.visible_ms);
+    }
+}
+
+#[tauri::command]
+fn pointer(app: AppHandle, phase: &str) {
+    let cursor = platform::cursor();
+    let message = {
+        let mut shared = lock(&app);
+        let session = &mut shared.session;
+        if session.frame.is_none() {
+            return;
+        }
+        match phase {
+            "down" => session.drag.down(cursor),
+            "up" => session.drag.up(cursor, &session.monitors),
+            _ => session.drag.moved(cursor),
+        }
+        Selection {
+            cursor,
+            rect: session.drag.rect,
+            dragging: session.drag.dragging,
+            pending: session.drag.rect.is_some() && !session.drag.dragging,
+        }
+    };
+    let _ = app.emit("selection", message);
+}
+
+#[tauri::command]
+async fn accept(app: AppHandle, save: bool) {
+    let taken = {
+        let shared = lock(&app);
+        let session = &shared.session;
+        match (&session.frame, session.drag.rect, session.drag.dragging) {
+            (Some(frame), Some(rect), false) => frame
+                .crop(rect)
+                .map(|part| (part, session.id, session.capture_ms, session.visible_ms)),
+            _ => None,
+        }
+    };
+    let Some((part, id, capture_ms, visible_ms)) = taken else {
+        return;
+    };
+    close(&app);
+    let result = if save {
+        self::save(&part, &app).map(Some)
+    } else {
+        copy(&part).map(|()| None)
+    };
+    {
+        let mut shared = lock(&app);
+        shared.reports.push(Report {
+            id,
+            width: part.rect.width,
+            height: part.rect.height,
+            capture_ms,
+            visible_ms,
+            path: result.as_ref().ok().cloned().flatten(),
+            error: result.err(),
+        });
+        let excess = shared.reports.len().saturating_sub(HISTORY);
+        shared.reports.drain(..excess);
+        shared.last = Some(part);
+    }
+    show_main(&app);
+}
+
+#[tauri::command]
+async fn cancel(app: AppHandle) {
+    close(&app);
+}
+
+#[tauri::command]
+async fn state(app: AppHandle) -> State {
+    let memory_mb = platform::memory_mb();
+    let shared = lock(&app);
+    State {
+        hotkey: HOTKEY,
+        hotkey_error: shared.hotkey_error.clone(),
+        memory_mb,
+        reports: shared.reports.clone(),
+    }
+}
+
+/// `shot://<id>/<monitor>` es el fondo del overlay; `shot://last/<id>`, el resultado.
+fn serve(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
+    // convertFileSrc codifica la barra de la ruta.
+    let path = path.trim_start_matches('/').replace("%2F", "/");
+    let (first, second) = path.split_once('/')?;
+    let shared = lock(app);
+    if first == "last" {
+        return shared.last.as_ref().map(Frame::bmp);
+    }
+    let session = &shared.session;
+    if first.parse() != Ok(session.id) {
+        return None;
+    }
+    let monitor = *session.monitors.get(second.parse::<usize>().ok()?)?;
+    Some(session.frame.as_ref()?.crop(monitor)?.bmp())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if let Err(error) = start_capture(&app) {
+                                fail(&app, &error);
+                            }
+                        });
+                    }
+                })
+                .build(),
+        )
+        .manage(Store::default())
+        .register_uri_scheme_protocol("shot", |context, request| {
+            let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
+            match serve(context.app_handle(), request.uri().path()) {
+                Some(bmp) => response.header("Content-Type", "image/bmp").body(bmp),
+                None => response.status(404).body(Vec::new()),
+            }
+            .expect("respuesta válida")
+        })
+        .invoke_handler(tauri::generate_handler![
+            capture, ready, painted, pointer, accept, cancel, state
+        ])
+        .setup(|app| {
+            let handle = app.handle();
+            if let Err(error) = handle.global_shortcut().register(HOTKEY) {
+                lock(handle).hotkey_error = Some(format!(
+                    "El atajo {HOTKEY} está ocupado; usa el botón. ({error})"
+                ));
+            }
+            let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("QuickSnap (prototipo)")
+                .menu(&Menu::with_items(app, &[&open, &quit])?)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            // Los overlays se crean ya, ocultos: abrirlos luego es inmediato.
+            prepare(handle, &monitors(handle)?)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Cerrar la ventana principal la deja en la bandeja.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                if window.label() != "main" {
+                    close(window.app_handle());
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("no se pudo iniciar QuickSnap");
+}

@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Ventana principal y overlays: solo eventos; lo demás son comandos propios.",
+  "windows": ["main", "overlay-*"],
+  "permissions": ["core:default"]
+}

@@ -33,3 +33,28 @@ jobs:
       - uses: actions/checkout@v5
       - run: cargo test --locked
       - run: cargo build --release --locked
+
+  prototipo:
+    name: Prototipo Tauri
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: prototipo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: prototipo/package-lock.json
+      - run: npm ci
+      # Antes de Cargo: Tauri incrusta la interfaz ya compilada.
+      - run: npm run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npm run tauri build -- --no-bundle
+      - uses: actions/upload-artifact@v6
+        with:
+          name: quicksnap-prototipo
+          path: prototipo/src-tauri/target/release/quicksnap-prototipo.exe
+          if-no-files-found: error
