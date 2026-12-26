@@ -6,7 +6,9 @@ tan rápida y exacta como la actual?** No sustituye a QuickSnap y puede convivir
 `Ctrl+Shift+X` (o el botón) → capturar → elegir región → copiar o guardar en
 `Imágenes\QuickSnap prototipo`. Desde la ventana principal, **Editar** abre la última
 captura para anotarla: seleccionar y mover, flecha, rectángulo, elipse, lápiz,
-resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer.
+resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
+objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
+con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
 
 ## Probarlo sin instalar nada
 

@@ -1,4 +1,4 @@
-import { bounds, stepRadius, textSize, type Item } from "./model";
+import { bounds, stepRadius, textSize, type Box, type Item } from "./model";
 
 type Context = CanvasRenderingContext2D;
 
@@ -107,9 +107,10 @@ function draw(context: Context, base: CanvasImageSource, item: Item) {
   }
 }
 
-/** La imagen con sus anotaciones; lo mismo que se ve es lo que se exporta. */
-export function render(context: Context, base: HTMLCanvasElement, items: Item[]) {
-  context.clearRect(0, 0, base.width, base.height);
+/** La parte `view` de la imagen anotada; lo mismo que se ve es lo que se exporta. */
+export function render(context: Context, base: HTMLCanvasElement, items: Item[], view: Box) {
+  context.setTransform(1, 0, 0, 1, -view.x, -view.y);
+  context.clearRect(view.x, view.y, view.width, view.height);
   context.drawImage(base, 0, 0);
   // Las censuras van al final: nada dibujado antes puede destaparlas.
   const censors = (item: Item) => item.kind === "redact" || item.kind === "pixelate";

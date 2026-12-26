@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Report } from "../types";
 import { Icon } from "./icons";
 import {
-  commit, empty, hit, moved, nextStep, redo, textSize, undo, bounds,
-  type History, type Item, type Point, type Tool,
+  bounds, boxHandles, clampZoom, commit, empty, handles, hit, moved, nextStep, redo, resize,
+  resizeBox, snapCrop, textSize, undo,
+  type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
 import "./editor.css";
@@ -20,7 +21,9 @@ const TOOLS: [Tool, string, string][] = [
   ["step", "n", "Pasos numerados"],
   ["pixelate", "p", "Pixelar (se puede llegar a reconstruir)"],
   ["redact", "k", "Bloque sólido: la opción segura para secretos"],
+  ["crop", "c", "Recortar (Enter aplica)"],
 ];
+const ZOOM_STEP = 1.2;
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2", "#ffffff", "#111111"];
 /** Como en la app actual: estos no heredan el color de dibujo. */
 const OWN_COLORS: Partial<Record<Tool, string>> = { highlight: "#ffcc00", redact: "#111111" };
@@ -29,12 +32,12 @@ const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
 /** Volver a una captura no pierde lo anotado mientras la app siga abierta. */
 const saved = new Map<number, History>();
 
-interface Gesture {
-  start: Point;
-  /** Lo que se está dibujando o moviendo, aún fuera del historial. */
-  item: Item;
-  original?: Item;
-}
+/** Lo que se está haciendo con el ratón, aún fuera del historial. */
+type Gesture =
+  | { type: "draw"; start: Point; item: Item }
+  | { type: "move"; start: Point; item: Item; original: Item }
+  | { type: "resize"; handle: number; item: Item; original: Item }
+  | { type: "crop"; start: Point; handle: number | null; original: Box | null };
 
 export function Editor({ capture, onBack }: { capture: Report; onBack: () => void }) {
   const [base, setBase] = useState<HTMLCanvasElement | null>(null);
@@ -55,11 +58,29 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
     open.current = value;
     setTypingState(value);
   };
-  const [scale, setScale] = useState(1);
+  const [zoom, setZoom] = useState<number | null>(null); // null = ajustar a la ventana
+  const [room, setRoom] = useState({ width: 800, height: 500 });
+  const [cropping, setCropping] = useState<Box | null>(null);
+  const [panning, setPanning] = useState(false);
+  const space = useRef(false);
+  const pan = useRef<Point | null>(null);
+  const anchor = useRef<{ point: Point; x: number; y: number } | null>(null);
+  const paper = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const nextId = useRef(Math.max(0, ...history.items.map((i) => i.id)) + 1);
+  const nextId = useRef(Math.max(0, ...history.doc.items.map((i) => i.id)) + 1);
+
+  const whole: Box = { x: 0, y: 0, width: capture.width, height: capture.height };
+  const view = history.doc.crop ?? whole;
+  // Zoom 1 = un píxel de la imagen por píxel real de pantalla.
+  const fitted = clampZoom(Math.min(
+    1,
+    ((room.width - 32) * devicePixelRatio) / view.width,
+    ((room.height - 32) * devicePixelRatio) / view.height,
+  ));
+  const level = zoom ?? fitted;
+  const scale = level / devicePixelRatio; // píxel de imagen -> píxel CSS
 
   useEffect(() => void saved.set(capture.id, history), [capture.id, history]);
 
@@ -76,37 +97,62 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
       .catch((error) => setNotice(String(error)));
   }, [capture]);
 
-  // Ajusta a la ventana sin ampliar más allá de un píxel de imagen por píxel real.
   useLayoutEffect(() => {
     const element = stage.current!;
-    const fit = () =>
-      setScale(Math.min(
-        1 / devicePixelRatio,
-        (element.clientWidth - 32) / capture.width,
-        (element.clientHeight - 32) / capture.height,
-      ));
-    const observer = new ResizeObserver(fit);
+    const measure = () => setRoom({ width: element.offsetWidth, height: element.offsetHeight });
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    fit();
+    measure();
     return () => observer.disconnect();
-  }, [capture]);
+  }, []);
 
-  const items = !gesture
-    ? history.items
-    : gesture.original
-      ? history.items.map((i) => (i.id === gesture.item.id ? gesture.item : i))
-      : [...history.items, gesture.item];
+  // Con la rueda, el punto bajo el cursor se queda donde estaba.
+  useLayoutEffect(() => {
+    const held = anchor.current;
+    if (!held) return;
+    anchor.current = null;
+    const box = paper.current!.getBoundingClientRect();
+    stage.current!.scrollLeft += box.left + (held.point[0] - view.x) * scale - held.x;
+    stage.current!.scrollTop += box.top + (held.point[1] - view.y) * scale - held.y;
+  }, [scale]);
+
+  function zoomBy(factor: number, x?: number, y?: number) {
+    const next = clampZoom(level * factor);
+    if (next === level) return;
+    if (x !== undefined && y !== undefined) {
+      const box = paper.current!.getBoundingClientRect();
+      anchor.current = { point: [view.x + (x - box.left) / scale, view.y + (y - box.top) / scale], x, y };
+    }
+    setZoom(next);
+  }
+
+  useEffect(() => {
+    const element = stage.current!;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault(); // si no, amplía la interfaz entera
+      zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, event.clientX, event.clientY);
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  });
+
+  const items = !gesture || gesture.type === "crop"
+    ? history.doc.items
+    : gesture.type === "draw"
+      ? [...history.doc.items, gesture.item]
+      : history.doc.items.map((i) => (i.id === gesture.item.id ? gesture.item : i));
 
   useLayoutEffect(() => {
     if (!base || !canvas.current) return;
     const context = canvas.current.getContext("2d")!;
-    render(context, base, items);
+    render(context, base, items, view);
   });
 
   const current = items.find((i) => i.id === selected);
 
   function add(item: Item) {
-    setHistory((h) => commit(h, [...h.items, item]));
+    setHistory((h) => commit(h, { items: [...h.doc.items, item] }));
   }
 
   function finishText() {
@@ -119,58 +165,99 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
 
   function remove() {
     if (selected === null) return;
-    setHistory((h) => commit(h, h.items.filter((i) => i.id !== selected)));
+    setHistory((h) => commit(h, { items: h.doc.items.filter((i) => i.id !== selected) }));
     setSelected(null);
   }
 
   function restyle(change: Partial<Item>, key?: string) {
     if (selected === null) return;
-    setHistory((h) => commit(h, h.items.map((i) => (i.id === selected ? { ...i, ...change } : i)), key));
+    setHistory((h) =>
+      commit(h, { items: h.doc.items.map((i) => (i.id === selected ? { ...i, ...change } : i)) }, key));
   }
 
   function choose(next: Tool) {
     finishText();
     setTool(next);
+    setCropping(null);
     if (next !== "select") setSelected(null);
+  }
+
+  function applyCrop() {
+    if (!cropping) return;
+    setHistory((h) => commit(h, { crop: cropping }));
+    setZoom(null);
+    choose("select");
   }
 
   function position(event: React.PointerEvent): Point {
     const box = canvas.current!.getBoundingClientRect();
-    const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
+    const clamp = (value: number, min: number, size: number) => Math.max(min, Math.min(min + size, value));
     return [
-      clamp(((event.clientX - box.left) * capture.width) / box.width, capture.width),
-      clamp(((event.clientY - box.top) * capture.height) / box.height, capture.height),
+      clamp(view.x + ((event.clientX - box.left) * view.width) / box.width, view.x, view.width),
+      clamp(view.y + ((event.clientY - box.top) * view.height) / box.height, view.y, view.height),
     ];
+  }
+
+  /** Índice del tirador bajo el punto, o -1. */
+  function grabbed(points: Point[], [x, y]: Point) {
+    const reach = 8 / scale;
+    return points.findIndex(([hx, hy]) => Math.abs(hx - x) <= reach && Math.abs(hy - y) <= reach);
   }
 
   function down(event: React.PointerEvent) {
     if (event.button !== 0 || !base) return;
     if (typing) return finishText();
     const point = position(event);
+    if (tool === "crop") {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const handle = cropping ? grabbed(boxHandles(cropping), point) : -1;
+      return setGesture({ type: "crop", start: point, handle: handle < 0 ? null : handle, original: cropping });
+    }
+    // Los tiradores del objeto elegido mandan sobre la herramienta activa.
+    const chosen = history.doc.items.find((i) => i.id === selected);
+    const handle = chosen ? grabbed(handles(chosen), point) : -1;
+    if (chosen && handle >= 0) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return setGesture({ type: "resize", handle, item: chosen, original: chosen });
+    }
     if (tool === "text") {
       event.preventDefault(); // que el clic no le quite el foco al cuadro nuevo
       return setTyping({ at: point, text: "" });
     }
     if (tool === "step") {
-      return add({ id: nextId.current++, kind: "step", points: [point], color, width, step: nextStep(history.items) });
+      return add({ id: nextId.current++, kind: "step", points: [point], color, width, step: nextStep(history.doc.items) });
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     if (tool === "select") {
-      const found = hit(history.items, point, 6 / scale);
+      const found = hit(history.doc.items, point, 6 / scale);
       setSelected(found?.id ?? null);
-      if (found) setGesture({ start: point, item: found, original: found });
+      if (found) setGesture({ type: "move", start: point, item: found, original: found });
       return;
     }
     const points: Point[] = [point, point];
-    setGesture({ start: point, item: { id: nextId.current++, kind: tool, points, color, width } });
+    setSelected(null);
+    setGesture({ type: "draw", start: point, item: { id: nextId.current++, kind: tool, points, color, width } });
   }
 
   function move(event: React.PointerEvent) {
     if (!gesture) return;
     const point = position(event);
-    const { start, original, item } = gesture;
-    if (original) {
-      setGesture({ ...gesture, item: moved(original, point[0] - start[0], point[1] - start[1]) });
+    if (gesture.type === "crop") {
+      const { start, handle, original } = gesture;
+      const box = original && handle !== null
+        ? resizeBox(original, handle, point)
+        : {
+            x: Math.min(start[0], point[0]), y: Math.min(start[1], point[1]),
+            width: Math.abs(point[0] - start[0]), height: Math.abs(point[1] - start[1]),
+          };
+      return setCropping(snapCrop(box, view));
+    }
+    if (gesture.type === "resize") {
+      return setGesture({ ...gesture, item: resize(gesture.original, gesture.handle, point) });
+    }
+    const { start, item } = gesture;
+    if (gesture.type === "move") {
+      setGesture({ ...gesture, item: moved(gesture.original, point[0] - start[0], point[1] - start[1]) });
     } else if (item.kind === "pen") {
       setGesture({ ...gesture, item: { ...item, points: [...item.points, point] } });
     } else {
@@ -180,25 +267,44 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
 
   function up() {
     if (!gesture) return;
-    const { item, original } = gesture;
     setGesture(null);
-    if (original) {
-      if (item.points[0][0] !== original.points[0][0] || item.points[0][1] !== original.points[0][1]) {
-        setHistory((h) => commit(h, h.items.map((i) => (i.id === item.id ? item : i))));
+    if (gesture.type === "crop") return;
+    const { item } = gesture;
+    if (gesture.type !== "draw") {
+      if (JSON.stringify(item.points) !== JSON.stringify(gesture.original.points)) {
+        setHistory((h) => commit(h, { items: h.doc.items.map((i) => (i.id === item.id ? item : i)) }));
       }
       return;
     }
     const box = bounds(item);
-    if (box.width + box.height >= 4) add(item);
+    if (box.width + box.height < 4) return;
+    add(item);
+    if (item.kind !== "pen") setSelected(item.id); // listo para ajustarlo
+  }
+
+  // Desplazar: botón central, o barra espaciadora y arrastrar.
+  function panStart(event: React.PointerEvent) {
+    if (event.button !== 1 && !(space.current && event.button === 0)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pan.current = [event.clientX, event.clientY];
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function panMove(event: React.PointerEvent) {
+    if (!pan.current) return;
+    stage.current!.scrollLeft -= event.clientX - pan.current[0];
+    stage.current!.scrollTop -= event.clientY - pan.current[1];
+    pan.current = [event.clientX, event.clientY];
   }
 
   async function deliver(save: boolean) {
     if (!base) return;
     const output = document.createElement("canvas");
-    output.width = base.width;
-    output.height = base.height;
+    output.width = view.width;
+    output.height = view.height;
     const context = output.getContext("2d")!;
-    render(context, base, history.items);
+    render(context, base, history.doc.items, view);
     const pixels = context.getImageData(0, 0, output.width, output.height).data;
     try {
       const path = await invoke<string | null>("export", new Uint8Array(pixels.buffer), {
@@ -220,23 +326,46 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
           y: () => setHistory(redo),
           c: () => void deliver(false),
           s: () => void deliver(true),
+          "0": () => setZoom(null),
+          "1": () => setZoom(1),
+          "+": () => zoomBy(ZOOM_STEP),
+          "=": () => zoomBy(ZOOM_STEP),
+          "-": () => zoomBy(1 / ZOOM_STEP),
         }[letter];
         if (run) {
           event.preventDefault();
           run();
         }
+      } else if (event.key === " ") {
+        event.preventDefault(); // no pulsar el botón enfocado
+        space.current = true;
+        setPanning(true);
+      } else if (event.key === "Enter" && cropping) {
+        event.preventDefault();
+        applyCrop();
       } else if (event.key === "Delete" || event.key === "Backspace") {
         remove();
       } else if (event.key === "Escape") {
-        if (selected !== null) setSelected(null);
+        if (cropping) setCropping(null);
+        else if (selected !== null) setSelected(null);
         else onBack();
       } else {
         const found = TOOLS.find((t) => t[1] === letter);
         if (found) choose(found[0]);
       }
     };
+    const release = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      event.preventDefault();
+      space.current = false;
+      setPanning(false);
+    };
     addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
+    addEventListener("keyup", release);
+    return () => {
+      removeEventListener("keydown", key);
+      removeEventListener("keyup", release);
+    };
   });
 
   useEffect(() => {
@@ -246,6 +375,12 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   }, [notice]);
 
   const outline = current && bounds(current);
+  const place = (box: Box) => ({
+    left: (box.x - view.x) * scale, top: (box.y - view.y) * scale,
+    width: box.width * scale, height: box.height * scale,
+  });
+  const dots = tool === "crop" ? (cropping ? boxHandles(cropping) : []) : current ? handles(current) : [];
+  const cursor = panning ? "grab" : CLICK_TOOLS.has(tool) ? (tool === "text" ? "text" : "default") : "crosshair";
 
   return (
     <div className="editor">
@@ -292,33 +427,35 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
           </button>
         ))}
       </nav>
-      <div className="board" ref={stage}>
-        <div className="paper" style={{ width: capture.width * scale, height: capture.height * scale }}>
+      <div
+        className={`board${panning ? " panning" : ""}`}
+        ref={stage}
+        onPointerDownCapture={panStart}
+        onPointerMove={panMove}
+        onPointerUp={() => (pan.current = null)}
+      >
+        <div className="paper" ref={paper} style={{ width: view.width * scale, height: view.height * scale }}>
           <canvas
             ref={canvas}
-            width={capture.width}
-            height={capture.height}
-            style={{ cursor: CLICK_TOOLS.has(tool) ? (tool === "text" ? "text" : "default") : "crosshair" }}
+            width={view.width}
+            height={view.height}
+            style={{ cursor, imageRendering: level >= 2 ? "pixelated" : "auto" }}
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={up}
           />
-          {outline && (
-            <div
-              className="outline"
-              style={{
-                left: outline.x * scale, top: outline.y * scale,
-                width: outline.width * scale, height: outline.height * scale,
-              }}
-            />
-          )}
+          {outline && current.kind !== "arrow" && <div className="outline" style={place(outline)} />}
+          {tool === "crop" && cropping && <div className="cropbox" style={place(cropping)} />}
+          {dots.map(([x, y], i) => (
+            <i key={i} className="dot" style={{ left: (x - view.x) * scale, top: (y - view.y) * scale }} />
+          ))}
           {typing && (
             <textarea
               autoFocus
               value={typing.text}
               rows={typing.text.split("\n").length}
               style={{
-                left: typing.at[0] * scale, top: typing.at[1] * scale,
+                left: (typing.at[0] - view.x) * scale, top: (typing.at[1] - view.y) * scale,
                 fontSize: textSize(width) * scale, color,
               }}
               onChange={(event) => setTyping({ ...typing, text: event.target.value })}
@@ -333,11 +470,29 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
             />
           )}
         </div>
-        {notice && <p className="toast" role="status">{notice}</p>}
       </div>
       <footer>
-        {capture.width} × {capture.height} px · {Math.round(scale * devicePixelRatio * 100)} %
+        <span>{view.width} × {view.height} px</span>
+        {history.doc.crop && (
+          <button onClick={() => setHistory((h) => commit(h, { crop: null }))}>Quitar recorte</button>
+        )}
+        <span className="space" />
+        {cropping && (
+          <>
+            <span>{cropping.width} × {cropping.height}</span>
+            <button className="primary" onClick={applyCrop}>Aplicar recorte</button>
+            <button onClick={() => setCropping(null)}>Cancelar</button>
+            <span className="space" />
+          </>
+        )}
+        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title="Alejar (Ctrl −)" aria-label="Alejar">−</button>
+        <button onClick={() => setZoom(1)} title="Tamaño real (Ctrl 1)" aria-label="Tamaño real">
+          {Math.round(level * 100)} %
+        </button>
+        <button onClick={() => zoomBy(ZOOM_STEP)} title="Acercar (Ctrl +)" aria-label="Acercar">+</button>
+        <button onClick={() => setZoom(null)} title="Ajustar a la ventana (Ctrl 0)">Ajustar</button>
       </footer>
+      {notice && <p className="toast" role="status">{notice}</p>}
     </div>
   );
 }

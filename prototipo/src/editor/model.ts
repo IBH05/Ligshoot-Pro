@@ -3,7 +3,7 @@
 export type Kind =
   | "arrow" | "rect" | "ellipse" | "pen" | "highlight"
   | "text" | "step" | "pixelate" | "redact";
-export type Tool = Kind | "select";
+export type Tool = Kind | "select" | "crop";
 export type Point = [number, number];
 
 export interface Item {
@@ -23,33 +23,40 @@ export interface Box {
   height: number;
 }
 
-/** Cada estado es una lista nueva que comparte los objetos sin cambios. */
-export interface History {
-  past: Item[][];
+/** El recorte no destruye nada: es la parte de la imagen que se ve y se exporta. */
+export interface Doc {
   items: Item[];
-  future: Item[][];
+  crop: Box | null;
+}
+
+/** Cada estado es un documento nuevo que comparte los objetos sin cambios. */
+export interface History {
+  past: Doc[];
+  doc: Doc;
+  future: Doc[];
   /** Cambios seguidos con la misma clave cuentan como un solo paso. */
   key?: string;
 }
 
 export const LIMIT = 100;
-export const empty: History = { past: [], items: [], future: [] };
+export const empty: History = { past: [], doc: { items: [], crop: null }, future: [] };
 
-export function commit(history: History, items: Item[], key?: string): History {
-  if (key && history.key === key) return { ...history, items, future: [] };
-  return { past: [...history.past, history.items].slice(-LIMIT), items, future: [], key };
+export function commit(history: History, change: Partial<Doc>, key?: string): History {
+  const doc = { ...history.doc, ...change };
+  if (key && history.key === key) return { ...history, doc, future: [] };
+  return { past: [...history.past, history.doc].slice(-LIMIT), doc, future: [], key };
 }
 
 export function undo(history: History): History {
-  const items = history.past.at(-1);
-  if (!items) return history;
-  return { past: history.past.slice(0, -1), items, future: [history.items, ...history.future] };
+  const doc = history.past.at(-1);
+  if (!doc) return history;
+  return { past: history.past.slice(0, -1), doc, future: [history.doc, ...history.future] };
 }
 
 export function redo(history: History): History {
-  const [items, ...future] = history.future;
-  if (!items) return history;
-  return { past: [...history.past, history.items], items, future };
+  const [doc, ...future] = history.future;
+  if (!doc) return history;
+  return { past: [...history.past, history.doc], doc, future };
 }
 
 export const textSize = (width: number) => 12 + width * 3;
@@ -113,3 +120,76 @@ export function moved(item: Item, dx: number, dy: number): Item {
 
 export const nextStep = (items: Item[]) =>
   Math.max(0, ...items.map((item) => item.step ?? 0)) + 1;
+
+/** Tiradores en sentido horario desde arriba a la izquierda: qué bordes mueven. */
+const EDGES: [string, string][] = [
+  ["l", "t"], ["", "t"], ["r", "t"], ["r", ""], ["r", "b"], ["", "b"], ["l", "b"], ["l", ""],
+];
+
+export function boxHandles(box: Box): Point[] {
+  const xs: Record<string, number> = { l: box.x, "": box.x + box.width / 2, r: box.x + box.width };
+  const ys: Record<string, number> = { t: box.y, "": box.y + box.height / 2, b: box.y + box.height };
+  return EDGES.map(([h, v]) => [xs[h], ys[v]]);
+}
+
+/** Cruzar el borde opuesto da la vuelta al rectángulo en vez de dejarlo negativo. */
+export function resizeBox(box: Box, handle: number, [px, py]: Point): Box {
+  const [horizontal, vertical] = EDGES[handle];
+  let left = box.x;
+  let right = box.x + box.width;
+  let top = box.y;
+  let bottom = box.y + box.height;
+  if (horizontal === "l") left = px;
+  if (horizontal === "r") right = px;
+  if (vertical === "t") top = py;
+  if (vertical === "b") bottom = py;
+  return {
+    x: Math.min(left, right),
+    y: Math.min(top, bottom),
+    width: Math.abs(right - left),
+    height: Math.abs(bottom - top),
+  };
+}
+
+/** El texto y los pasos cambian de tamaño con el control de grosor, no con tiradores. */
+export function handles(item: Item): Point[] {
+  if (item.kind === "text" || item.kind === "step") return [];
+  if (item.kind === "arrow") return item.points;
+  return boxHandles(bounds(item));
+}
+
+/** Siempre desde el objeto original: así un trazo no se aplasta al pasar por cero. */
+export function resize(item: Item, handle: number, point: Point): Item {
+  if (item.kind === "arrow") {
+    return { ...item, points: item.points.map((p, i) => (i === handle ? point : p)) };
+  }
+  const from = bounds(item);
+  const to = resizeBox(from, handle, point);
+  if (item.kind !== "pen") {
+    return { ...item, points: [[to.x, to.y], [to.x + to.width, to.y + to.height]] };
+  }
+  const map = (value: number, start: number, size: number, newStart: number, newSize: number) =>
+    size ? newStart + ((value - start) / size) * newSize : value;
+  return {
+    ...item,
+    points: item.points.map(([x, y]) => [
+      map(x, from.x, from.width, to.x, to.width),
+      map(y, from.y, from.height, to.y, to.height),
+    ]),
+  };
+}
+
+export const MIN_CROP = 8;
+
+/** A píxeles enteros dentro de `area`; `null` si queda demasiado pequeño. */
+export function snapCrop(box: Box, area: Box): Box | null {
+  const x = Math.max(area.x, Math.round(box.x));
+  const y = Math.max(area.y, Math.round(box.y));
+  const width = Math.min(area.x + area.width, Math.round(box.x + box.width)) - x;
+  const height = Math.min(area.y + area.height, Math.round(box.y + box.height)) - y;
+  return width >= MIN_CROP && height >= MIN_CROP ? { x, y, width, height } : null;
+}
+
+export const ZOOM_MIN = 0.05;
+export const ZOOM_MAX = 16;
+export const clampZoom = (level: number) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, level));
