@@ -187,6 +187,74 @@ try {
     console.log(`dato  sin traducción en línea: ${await main.getByRole("status").textContent().catch(() => "?")}`);
   }
 
+  // --- censura automática ------------------------------------------------
+  const SECRET = { X: 100, Y: 100, X2: 700, Y2: 220 };
+  target = await open(SECRET, "Escribe a ana.perez@ejemplo.com|antes del viernes por favor");
+  await main.getByRole("button", { name: /Volver/ }).click();
+  system("hotkey");
+  await until("la selección del correo", shown);
+  await sleep(600);
+  system("drag", { X: SECRET.X, Y: SECRET.Y, X2: SECRET.X + SECRET.X2 - 1, Y2: SECRET.Y + SECRET.Y2 - 1 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("enter");
+  await until("la captura del correo", async () => (await state()).reports.length === 3);
+  target.kill();
+  await main.getByRole("button", { name: "Editar" }).click();
+  await main.locator(".paper canvas").waitFor();
+  await sleep(500);
+  await main.getByRole("button", { name: "Censurar" }).click();
+  await main.getByRole("status").filter({ hasText: /censurad|detectaron/ }).waitFor({ timeout: 60000 });
+  await main.keyboard.press("o");
+  await main.locator(".textline").first().waitFor({ timeout: 30000 });
+  system("clear");
+  await main.keyboard.press("Control+a");
+  await main.keyboard.press("Control+c");
+  const rest = await until("el texto que queda", async () => system("clipboardtext"), 5000);
+  check(!/ejemplo|perez/i.test(rest) && /viernes/i.test(rest), `tras censurar solo se lee: ${rest.replace(/\s+/g, " ")}`);
+  await main.screenshot({ path: join(out, "6-censura.png") });
+
+  // --- traductor sin internet --------------------------------------------
+  const panel = main.locator(".offline");
+  await main.getByRole("button", { name: "Sin internet…" }).click();
+  await panel.locator("div").first().waitFor({ timeout: 30000 });
+  const spanish = panel.locator("div").filter({ hasText: "Inglés → español" });
+  if (await spanish.getByRole("button").count()) {
+    const begun = Date.now();
+    await spanish.getByRole("button").click();
+    await until("la descarga del modelo", async () =>
+      (await spanish.getByText("Descargado").count()) || (await panel.locator(".warning").count()), 240000);
+    console.log(`dato  descarga del modelo: ${Math.round((Date.now() - begun) / 1000)} s`);
+  }
+  // La descarga es de un tercero; si llega, la traducción sin internet debe funcionar.
+  if (await spanish.getByText("Descargado").count()) {
+    check(true, "el modelo se descarga y pasa la verificación");
+    await panel.getByRole("checkbox").check();
+    await main.getByRole("button", { name: "Sin internet…" }).click();
+    await main.getByRole("button", { name: /Volver/ }).click();
+    target = await open(TEXT, "The weather is very nice today|and the garden looks beautiful");
+    system("hotkey");
+    await until("la selección en inglés", shown);
+    await sleep(600);
+    system("drag", { X: TEXT.X, Y: TEXT.Y, X2: TEXT.X + TEXT.X2 - 1, Y2: TEXT.Y + TEXT.Y2 - 1 });
+    await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+    system("enter");
+    await until("la cuarta captura", async () => (await state()).reports.length === 4);
+    target.kill();
+    await main.getByRole("button", { name: "Editar" }).click();
+    await main.locator(".paper canvas").waitFor();
+    await sleep(500);
+    await main.getByRole("button", { name: "Traducir" }).click();
+    await main.getByRole("button", { name: "Original" }).waitFor({ timeout: 90000 });
+    await main.locator(".textline").first().waitFor({ timeout: 30000 });
+    system("clear");
+    await main.keyboard.press("Control+a");
+    await main.keyboard.press("Control+c");
+    const local = await until("la traducción local", async () => system("clipboardtext"), 5000);
+    check(/jard[ií]n|tiempo|hoy/i.test(local), `traduce sin internet: ${local.replace(/\s+/g, " ")}`);
+  } else {
+    console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
+  }
+
   const { memoryMb, reports } = await state();
   console.log(`dato  capturar ${reports[0].captureMs} ms, selección visible ${reports[0].visibleMs} ms, memoria ${memoryMb} MB`);
   check(errors.length === 0, `sin errores en las ventanas ${errors.join(" | ")}`);

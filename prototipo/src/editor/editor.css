@@ -51,3 +51,11 @@
   border-top: 1px solid var(--line); background: var(--card);
 }
 .editor footer button { font-size: 12px; padding: 5px 9px; }
+.offline {
+  position: fixed; bottom: 48px; left: 70px; width: min(340px, calc(100vw - 90px));
+  display: flex; flex-direction: column; gap: 10px; padding: 14px; font-size: 13px;
+  background: #171a22f7; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 50px #000a;
+}
+.offline div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
+.offline em, .offline small { font-style: normal; color: var(--muted); }
+.offline label { display: flex; gap: 8px; align-items: center; }

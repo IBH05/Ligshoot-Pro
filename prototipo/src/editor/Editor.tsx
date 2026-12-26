@@ -9,6 +9,7 @@ import {
 } from "./model";
 import { render } from "./render";
 import { askEngine } from "./engine";
+import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range } from "./textlayer";
 import "./editor.css";
 
@@ -61,6 +62,8 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
   const [target, setTarget] = useState("es");
+  const [offline, setOffline] = useState(() => localStorage.getItem("offline") === "1");
+  const [panel, setPanel] = useState(false);
   const selecting = useRef<[number, number] | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
@@ -225,10 +228,33 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
     if (known >= 0) return show(known);
     setBusy("Traduciendo…");
     try {
-      const found = await askEngine({ cmd: "translate", target }, [base, readable(base)]);
+      const found = await askEngine({ cmd: "translate", target, offline }, [base, readable(base)]);
       setTranslations([...translations, { image: found.image!, lines: found.lines, target, censors }]);
       show(translations.length);
       setTool("text-select");
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function censor() {
+    if (!base || busy) return;
+    setBusy("Buscando datos sensibles…");
+    try {
+      // También en la original: al volver a ella el dato sigue tapado.
+      const images = [readable(base)];
+      if (translation) images.push(readable(translation.image));
+      const { boxes } = await askEngine({ cmd: "censor", images: images.length }, images);
+      const found: Item[] = boxes.map(([x, y, w, h]) => ({
+        id: nextId.current++, kind: "redact", color: own.redact!, width: 4,
+        points: [[x - 3, y - 2], [x + w + 3, y + h + 2]],
+      }));
+      if (found.length) setHistory((h) => commit(h, { items: [...h.doc.items, ...found] }));
+      setNotice(found.length
+        ? `${found.length === 1 ? "1 zona censurada" : `${found.length} zonas censuradas`} · comprueba que no falte nada`
+        : "No se detectaron datos sensibles; revísalo igualmente");
     } catch (error) {
       setNotice(String(error));
     } finally {
@@ -437,6 +463,7 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
           c: () => void (tool === "text-select" && copyText() ? null : deliver(false)),
           a: tool === "text-select" ? () => setRange(everything(lines)) : undefined,
           s: () => void deliver(true),
+          h: () => void censor(),
           "0": () => setZoom(null),
           "1": () => setZoom(1),
           "+": () => zoomBy(ZOOM_STEP),
@@ -524,6 +551,13 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
         />
         <span className="space" />
         <span className="group">
+        <button
+          onClick={() => void censor()}
+          disabled={!!busy}
+          title="Tapar correos, teléfonos, tarjetas y claves (Ctrl+H)"
+        >
+          Censurar
+        </button>
         <button
           onClick={() => void translate()}
           disabled={!!busy}
@@ -613,6 +647,7 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
         {history.doc.crop && (
           <button onClick={() => setHistory((h) => commit(h, { crop: null }))}>Quitar recorte</button>
         )}
+        <button onClick={() => setPanel(!panel)} aria-expanded={panel}>Sin internet…</button>
         <span className="space" />
         {cropping && (
           <>
@@ -629,6 +664,15 @@ export function Editor({ capture, onBack }: { capture: Report; onBack: () => voi
         <button onClick={() => zoomBy(ZOOM_STEP)} title="Acercar (Ctrl +)" aria-label="Acercar">+</button>
         <button onClick={() => setZoom(null)} title="Ajustar a la ventana (Ctrl 0)">Ajustar</button>
       </footer>
+      {panel && (
+        <Offline
+          always={offline}
+          onAlways={(value) => {
+            localStorage.setItem("offline", value ? "1" : "0");
+            setOffline(value);
+          }}
+        />
+      )}
       {(busy || notice) && <p className="toast" role="status">{busy || notice}</p>}
     </div>
   );

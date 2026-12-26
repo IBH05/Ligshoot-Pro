@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -16,12 +17,40 @@ import numpy as np  # noqa: E402
 from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
-from core import image_translation, ocr_engine  # noqa: E402
+from core import image_translation, ocr_engine, offline_translation, privacy  # noqa: E402
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
 log = logging.getLogger("motor")
 MAX_BYTES = 512 * 1024 * 1024
+# La descarga va en su propio hilo: el canal sigue atendiendo y se consulta aparte.
+_download = {"target": None, "percent": 0, "error": ""}
+
+
+def _fetch(target):
+    try:
+        offline_translation.download(
+            target, lambda percent: _download.update(percent=percent))
+    except Exception as exc:  # noqa: BLE001 - se muestra al usuario
+        log.exception("No se pudo descargar el modelo")
+        _download["error"] = str(exc)
+    finally:
+        _download["target"] = None
+
+
+def _status():
+    return {"supported": offline_translation.supported(),
+            "installed": {t: offline_translation.installed(t)
+                          for t in offline_translation.MODELS},
+            "size": offline_translation.MODEL_MB, **_download}
+
+
+def _start_download(target):
+    if target not in offline_translation.MODELS:
+        raise ValueError("Solo hay modelos para inglés y español")
+    if _download["target"] is None:     # una descarga cada vez
+        _download.update(target=target, percent=0, error="")
+        threading.Thread(target=_fetch, args=(target,), daemon=True).start()
 
 
 def _images(payload, width, height, count):
@@ -52,12 +81,25 @@ def handle(request, payload):
     command = request.get("cmd")
     if command == "ping":
         return {}, b""
+    if command in ("status", "download"):
+        if command == "download":
+            _start_download(request.get("target"))
+        return _status(), b""
     width, height = int(request["width"]), int(request["height"])
 
     if command == "ocr":
         visible, = _images(payload, width, height, 1)
         found = ocr_engine.recognize(visible)
         return {"lines": _lines(found["segments"], found["words"])}, b""
+
+    if command == "censor":
+        # Con la traducción a la vista llegan las dos imágenes: cada dato se
+        # tapa en el sitio que ocupa en cada una.
+        images = _images(payload, width, height, int(request.get("images", 1)))
+        boxes = []
+        for image in images:
+            boxes += privacy.sensitive_boxes(ocr_engine.recognize(image)["segments"])
+        return {"boxes": list(dict.fromkeys(boxes))}, b""
 
     if command == "translate":
         # `visible` lleva las censuras puestas: lo tapado ni se lee ni se envía.

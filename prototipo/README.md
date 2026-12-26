@@ -15,8 +15,10 @@ con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar 
 `O` lee el texto de la imagen para seleccionarlo encima (`Ctrl+A`, `Ctrl+C`); **Traducir**
 lo escribe traducido sobre el original. Lo hace el OCR y el traductor de la app actual,
 en un proceso aparte (`motor/`). Lo censurado no se lee ni se envía. La traducción en
-línea manda el texto a Google; si la app actual tiene descargado el modelo sin internet,
-se usa cuando la línea falla.
+línea manda el texto a Google. **Censurar** (`Ctrl+H`) tapa correos, teléfonos, tarjetas
+y claves que reconozca: es una ayuda, revisa que no falte nada. En **Sin internet…** se
+descarga el traductor inglés ⇄ español (235 MB por sentido, compartido con la app
+actual), que actúa si la línea falla, o siempre.
 
 ## Probarlo sin instalar nada
 

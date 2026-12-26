@@ -4,6 +4,8 @@ import io
 import json
 import os
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -77,6 +79,39 @@ class MotorTest(unittest.TestCase):
         self.assertEqual(len(data), 200 * 60 * 4)
         self.assertEqual(response["lines"][0]["text"], "Hola mundo")
         self.assertEqual(int(np.max(self.ocr.call_args.args[0])), 0)
+
+    def test_censor_returns_each_sensitive_box_once(self):
+        self.ocr.return_value = {"segments": [("ana@ejemplo.com", (5, 5, 90, 12)),
+                                              ("hola", (5, 30, 30, 12))], "words": []}
+        (response, _), = ask([({"cmd": "censor", "width": 200, "height": 60,
+                                "images": 2}, picture() * 2)])
+        self.assertTrue(response["ok"], response)
+        self.assertEqual(response["boxes"], [[5, 5, 90, 12]])
+        self.assertEqual(self.ocr.call_count, 2)
+
+    def test_download_reports_progress_and_failure(self):
+        release = threading.Event()
+
+        def fake(target, progress):
+            progress(40)
+            release.wait(5)
+            raise RuntimeError("sin conexión")
+
+        with mock.patch.object(motor.offline_translation, "download", fake):
+            (first, _), = ask([({"cmd": "download", "target": "es"}, b"")])
+            self.assertEqual(first["target"], "es")
+            release.set()
+            for _ in range(200):
+                (state, _), = ask([({"cmd": "status"}, b"")])
+                if state["target"] is None:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(state["error"], "sin conexión")
+        self.assertEqual(set(state["installed"]), {"es", "en"})
+
+    def test_only_known_models_are_downloaded(self):
+        (response, _), = ask([({"cmd": "download", "target": "fr"}, b"")])
+        self.assertFalse(response["ok"])
 
     def test_an_error_does_not_stop_the_service(self):
         answers = ask([({"cmd": "ocr", "width": 9, "height": 9}, b"abc"),
