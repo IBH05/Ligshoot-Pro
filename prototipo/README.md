@@ -31,6 +31,14 @@ bandeja → **Salir**.
 
 El tiempo se cuenta desde que la app recibe el atajo hasta que la selección se pinta.
 
+## Prueba de extremo a extremo
+
+La CI abre la app en un escritorio de Windows y la maneja con el ratón y el teclado del
+sistema (`e2e/smoke.mjs`): atajo, selección, portapapeles comprobado píxel a píxel,
+`Esc`, editor, copiar y guardar. Cubre un solo monitor al 100 %: varios monitores y
+otros escalados hay que probarlos a mano. Usa una variante compilada con
+`e2e/tauri.e2e.json`; el `.exe` que se descarga no lleva el puerto de depuración.
+
 ## Desarrollo
 
 ```bat
