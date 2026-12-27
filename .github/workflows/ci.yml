@@ -65,6 +65,11 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
           python motor/empaquetar.py
           Copy-Item -Recurse motor/dist/motor prototipo/src-tauri/target/release/motor
+      - name: Medir la memoria del motor
+        working-directory: .
+        timeout-minutes: 8
+        continue-on-error: true
+        run: python motor/medir.py motor/dist/motor/motor.exe
       # Abre la app en el escritorio del runner y la maneja de verdad.
       - run: node e2e/smoke.mjs
         timeout-minutes: 5

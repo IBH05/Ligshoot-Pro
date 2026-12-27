@@ -271,6 +271,10 @@ try {
   }
 
   const { memoryMb, reports } = await state();
+  console.log(execFileSync("powershell", ["-NoProfile", "-Command",
+    "Get-CimInstance Win32_Process | Where-Object Name -match 'quicksnap|msedgewebview2|motor' | " +
+    "ForEach-Object { 'dato  ' + $_.Name + ' ' + $_.ProcessId + ' hijo de ' + $_.ParentProcessId + ': ' + " +
+    "[int]($_.PrivatePageCount / 1MB) + ' MB' }"], { encoding: "utf8" }).trimEnd());
   console.log(`dato  capturar ${reports[0].captureMs} ms, selección visible ${reports[0].visibleMs} ms, memoria ${memoryMb} MB`);
   // --- el motor se cierra sin uso y vuelve cuando hace falta --------------
   const engine = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq motor.exe"], { encoding: "utf8" })
