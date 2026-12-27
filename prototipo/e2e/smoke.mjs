@@ -326,7 +326,7 @@ try {
   await main.keyboard.press("Control+Alt+K");
   await until("el atajo nuevo", async () => (await settings()).hotkey === "Ctrl+Alt+K", 5000);
   await main.getByRole("combobox", { name: "Capturas en el historial" }).selectOption("0");
-  await main.getByRole("checkbox").check();
+  await main.getByRole("checkbox").click(); // cambia cuando Windows confirma
   await until("el arranque con Windows", async () => (await settings()).autostart, 5000);
   const run = () => execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"],
     { encoding: "utf8" });
