@@ -8,6 +8,7 @@ interface View {
   customDir: boolean;
   historyLimit: number;
   autostart: boolean;
+  island: boolean;
 }
 
 const LIMITS = [0, 25, 50, 100, 250, 500];
@@ -101,6 +102,16 @@ export function Settings({ onBack }: { onBack: () => void }) {
             <input
               id="autostart" type="checkbox" checked={view.autostart}
               onChange={(e) => change({ autostart: e.target.checked })}
+            />
+          </section>
+          <section>
+            <label htmlFor="island">
+              <b>Isla dinámica</b>
+              <span>Arriba en la pantalla: música, batería y botón para capturar.</span>
+            </label>
+            <input
+              id="island" type="checkbox" checked={view.island}
+              onChange={(e) => change({ island: e.target.checked })}
             />
           </section>
         </>

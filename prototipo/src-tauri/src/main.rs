@@ -5,6 +5,7 @@ mod engine;
 mod extras;
 mod frame;
 mod history;
+mod island;
 mod platform;
 mod selection;
 mod settings;
@@ -650,6 +651,7 @@ struct SettingsView {
     custom_dir: bool,
     history_limit: usize,
     autostart: bool,
+    island: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -658,6 +660,7 @@ struct Change {
     hotkey: Option<String>,
     history_limit: Option<usize>,
     autostart: Option<bool>,
+    island: Option<bool>,
     #[serde(default)]
     default_dir: bool,
 }
@@ -670,6 +673,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         hotkey: current.hotkey,
         history_limit: current.history_limit,
         autostart: platform::starts_with_system(HIDDEN),
+        island: current.island,
     })
 }
 
@@ -722,6 +726,10 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
     }
     if let Some(limit) = change.history_limit {
         update(&app, |s| s.history_limit = limit)?;
+    }
+    if let Some(wanted) = change.island {
+        update(&app, |s| s.island = wanted)?;
+        island::set_enabled(&app, wanted);
     }
     if change.default_dir {
         update(&app, |s| s.save_dir = None)?;
@@ -833,6 +841,7 @@ fn main() {
         .manage(Store::default())
         .manage(engine::Shared::default())
         .manage(extras::Shared::default())
+        .manage(island::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -879,6 +888,7 @@ fn main() {
             let handle = app.handle();
             let loaded = settings::load(&settings_file(handle)?);
             let hotkey = loaded.hotkey.clone();
+            let with_island = loaded.island;
             app.manage(Config::new(loaded));
             let registered = settings::check_hotkey(&hotkey).and_then(|key| {
                 handle
@@ -892,6 +902,8 @@ fn main() {
                 ));
             }
             extras::clean_lens(handle);
+            island::listen(handle.clone());
+            island::set_enabled(handle, with_island);
             if !std::env::args().any(|arg| arg == HIDDEN) {
                 show_main(handle);
             }

@@ -17,6 +17,8 @@ pub struct Settings {
     pub save_dir: Option<PathBuf>,
     /// Capturas que conserva el historial; 0 lo desactiva.
     pub history_limit: usize,
+    /// La isla dinámica arriba en la pantalla.
+    pub island: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             save_dir: None,
             history_limit: 100,
+            island: true,
         }
     }
 }
@@ -121,6 +124,7 @@ mod tests {
             hotkey: "Ctrl+Alt+K".into(),
             save_dir: Some("C:/fotos año".into()),
             history_limit: 0,
+            island: false,
         };
         save(&path, &chosen).unwrap();
         assert_eq!(load(&path), chosen);

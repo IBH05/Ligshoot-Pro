@@ -41,10 +41,16 @@ export function Home() {
       refresh();
       reload();
     });
+    // «Ajustes» en el menú de la isla.
+    const settings = listen("open-settings", () => {
+      setEditing(null);
+      setConfiguring(true);
+    });
     const timer = setInterval(refresh, 3000);
     return () => {
       clearInterval(timer);
       void unlisten.then((stop) => stop());
+      void settings.then((stop) => stop());
     };
   }, []);
 

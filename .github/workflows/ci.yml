@@ -70,6 +70,11 @@ jobs:
         timeout-minutes: 8
         continue-on-error: true
         run: python motor/medir.py motor/dist/motor/motor.exe
+      - name: Compilar la isla dinámica
+        working-directory: island
+        run: |
+          cargo build --release --locked
+          Copy-Item target/release/isla.exe ../prototipo/src-tauri/target/release/
       # Abre la app en el escritorio del runner y la maneja de verdad.
       - run: node e2e/smoke.mjs
         timeout-minutes: 5
@@ -88,4 +93,5 @@ jobs:
           path: |
             prototipo/src-tauri/target/release/quicksnap-prototipo.exe
             prototipo/src-tauri/target/release/motor
+            prototipo/src-tauri/target/release/isla.exe
           if-no-files-found: error

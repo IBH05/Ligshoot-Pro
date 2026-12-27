@@ -50,6 +50,13 @@ copiar. Arriba de la imagen, **Original / Traducción** cambia entre las dos ver
 al pasar el ratón sobre un párrafo traducido (con `O` o `V`) se ve lo que decía, y
 cambiar de idioma vuelve a traducir.
 
+## Isla dinámica
+
+Es la misma `isla.exe` de la app actual (`island/`); debe estar junto al programa. Su botón
+abre la selección y su menú lleva a la ventana, a Ajustes o la oculta. Se apaga y se
+enciende en Ajustes. Windows solo deja una isla abierta: si la app actual ya muestra la
+suya, ciérrala primero.
+
 ## Fijar, temporizador, Lens y enlaces
 
 - **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las

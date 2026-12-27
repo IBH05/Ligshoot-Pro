@@ -1,5 +1,6 @@
 // Abre el ejecutable real en Windows y lo maneja con ratón y teclado del sistema.
 import { execFileSync, spawn } from "node:child_process";
+import { connect } from "node:net";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -469,6 +470,31 @@ try {
   check(true, "abre el enlace leído en la imagen");
   await main.screenshot({ path: join(out, "8-enlaces.png") });
   await main.getByRole("button", { name: /Volver/ }).click();
+
+  // --- isla dinámica ------------------------------------------------------
+  const island = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq isla.exe"], { encoding: "utf8" })
+    .includes("isla.exe");
+  // Lo mismo que hace la isla al pulsar su botón: escribir en el canal.
+  const tell = (message) => new Promise((done, fail) => {
+    const pipe = connect(`\\\\.\\pipe\\QuickSnapPrototipo-${app.pid}`, () => pipe.end(message, done));
+    pipe.on("error", fail);
+  });
+  await until("la isla abierta", async () => island(), 8000);
+  check(true, "la isla se abre con la app");
+  desktop("10-isla");
+  await tell("--capture");
+  await until("la selección pedida por la isla", shown, 8000);
+  check(true, "el botón de la isla abre la selección");
+  await sleep(600);
+  press(27);
+  await until("que se cierre", async () => !(await shown()), 5000);
+  await tell("--island-off");
+  await until("la isla cerrada", async () => !island(), 8000);
+  const off = await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));
+  check(off.island === false, "«Ocultar» en la isla la apaga en los ajustes");
+  await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_set", { change: { island: true } }));
+  await until("la isla de vuelta", async () => island(), 8000);
+  check(true, "se vuelve a encender desde los ajustes");
 
   // --- ajustes -----------------------------------------------------------
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
