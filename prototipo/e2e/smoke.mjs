@@ -48,6 +48,16 @@ async function open(area, text) {
     child.stdout.once("data", done);
     child.once("exit", () => fail(new Error("No se abrió la ventana de prueba")));
   });
+  // «lista» llega antes de que se pinte: se espera a verla en la pantalla.
+  const expected = text ? "255,255,255" : "255,0,0";
+  let color = "";
+  await until("la ventana de prueba en pantalla", async () => {
+    color = system("pixel", { X: area.X + 5, Y: area.Y + 5 });
+    return color === expected;
+  }, 30000).catch((error) => {
+    console.log(`dato  en su sitio se ve el color ${color}`);
+    throw error;
+  });
   return child;
 }
 try {

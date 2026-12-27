@@ -64,6 +64,12 @@ switch ($Action) {
   }
   'clipboardtext' { [Windows.Forms.Clipboard]::GetText() }
   'clear' { [Windows.Forms.Clipboard]::Clear() }
+  'pixel' {
+    $dot = New-Object Drawing.Bitmap 1, 1
+    [Drawing.Graphics]::FromImage($dot).CopyFromScreen($X, $Y, 0, 0, $dot.Size)
+    $color = $dot.GetPixel(0, 0)
+    "$($color.R),$($color.G),$($color.B)"
+  }
   'screen' {
     $area = [Windows.Forms.SystemInformation]::VirtualScreen
     $shot = New-Object Drawing.Bitmap $area.Width, $area.Height
