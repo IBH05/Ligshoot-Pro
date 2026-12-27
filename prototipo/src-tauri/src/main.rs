@@ -20,7 +20,6 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -555,7 +554,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         custom_dir: current.save_dir.is_some(),
         hotkey: current.hotkey,
         history_limit: current.history_limit,
-        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        autostart: platform::starts_with_system(HIDDEN),
     })
 }
 
@@ -613,13 +612,7 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
         update(&app, |s| s.save_dir = None)?;
     }
     if let Some(wanted) = change.autostart {
-        let launcher = app.autolaunch();
-        let result = if wanted {
-            launcher.enable()
-        } else {
-            launcher.disable()
-        };
-        result.map_err(|e| format!("No se pudo cambiar el arranque con Windows: {e}"))?;
+        platform::set_start_with_system(HIDDEN, wanted)?;
     }
     let _ = app.emit("changed", ());
     view(&app)
@@ -718,10 +711,6 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![HIDDEN]),
-        ))
         .manage(Store::default())
         .manage(engine::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {

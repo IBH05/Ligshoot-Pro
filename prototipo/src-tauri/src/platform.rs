@@ -74,6 +74,32 @@ mod system {
         Ok(Frame { rect: area, bgra })
     }
 
+    /// Solo para este usuario, aunque la app corra como administrador (la
+    /// librería, por sí sola, lo apuntaría entonces para todo el equipo).
+    fn launcher(arg: &str) -> Result<auto_launch::AutoLaunch, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(auto_launch::AutoLaunch::new(
+            "QuickSnap Prototipo",
+            &exe.display().to_string(),
+            auto_launch::WindowsEnableMode::CurrentUser,
+            &[arg],
+        ))
+    }
+
+    pub fn starts_with_system(arg: &str) -> bool {
+        launcher(arg).is_ok_and(|l| l.is_enabled().unwrap_or(false))
+    }
+
+    pub fn set_start_with_system(arg: &str, wanted: bool) -> Result<(), String> {
+        let launcher = launcher(arg)?;
+        let result = if wanted {
+            launcher.enable()
+        } else {
+            launcher.disable()
+        };
+        result.map_err(|e| format!("No se pudo cambiar el arranque con Windows: {e}"))
+    }
+
     /// Memoria privada de este proceso y sus hijos (WebView2), en MB.
     pub fn memory_mb() -> Option<u64> {
         unsafe {
@@ -136,6 +162,14 @@ mod system {
     pub fn memory_mb() -> Option<u64> {
         None
     }
+
+    pub fn starts_with_system(_arg: &str) -> bool {
+        false
+    }
+
+    pub fn set_start_with_system(_arg: &str, _wanted: bool) -> Result<(), String> {
+        Err("Solo disponible en Windows".into())
+    }
 }
 
-pub use system::{cursor, grab, memory_mb};
+pub use system::{cursor, grab, memory_mb, set_start_with_system, starts_with_system};
