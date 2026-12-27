@@ -8,8 +8,7 @@ import {
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
-import { TextPanel } from "./TextPanel";
-import { load, store, type Translation, type Work } from "./persist";
+import { load, store, type Translation, type Work, type Block } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
@@ -80,12 +79,13 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [translations, setTranslations] = useState<Translation[]>(
     () => saved.get(capture.id)?.translations ?? work?.translations ?? [],
   );
-  const [layer, setLayer] = useState<{ key: string; lines: Line[]; paragraphs?: string[] } | null>(null);
+  const [layer, setLayer] = useState<{ key: string; lines: Line[] } | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
   const [target, setTarget] = useState("es");
   const [offline, setOffline] = useState(() => localStorage.getItem("offline") === "1");
   const [panel, setPanel] = useState(false);
+  const [hovered, setHovered] = useState<Block | null>(null);
   const selecting = useRef<[number, number] | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
@@ -231,10 +231,6 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const layerKey = `${history.doc.translation}:${censors}`;
   const lines: Line[] = layer?.key === layerKey ? layer.lines : [];
 
-  const picked = selectedText(lines, range);
-  const paragraphs = layer?.key === layerKey ? layer.paragraphs : undefined;
-  const readText = picked || (paragraphs ?? lines.map((line) => line.text)).join("\n");
-
   /** La imagen con solo las censuras: es lo único que el motor puede leer. */
   function readable(image: HTMLCanvasElement) {
     const output = document.createElement("canvas");
@@ -255,7 +251,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     setBusy("Leyendo el texto…");
     askEngine({ cmd: "ocr" }, [readable(shownBase)])
       .then((found) => {
-        setLayer({ key: layerKey, lines: found.lines, paragraphs: found.paragraphs });
+        setLayer({ key: layerKey, lines: found.lines });
         if (!found.lines.length) setNotice("No se detectó texto");
       })
       .catch((error) => {
@@ -270,19 +266,24 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     setHistory((h) => commit(h, { translation: index }));
   }
 
-  async function translate() {
+  function showOriginal() {
+    if (history.doc.translation === null || busy) return;
+    show(null);
+    if (history.doc.items.some(hides)) setNotice("Texto original: revisa que las censuras sigan en su sitio");
+  }
+
+  /** La traducción va dibujada sobre la imagen; las ya hechas no se repiten. */
+  async function translate(target: string) {
     if (!base || busy) return;
-    if (history.doc.translation !== null) {
-      show(null);
-      if (history.doc.items.some(hides)) setNotice("Texto original: revisa que las censuras sigan en su sitio");
+    const known = translations.findIndex((t) => t.target === target && t.censors === censors);
+    if (known >= 0) {
+      if (known !== history.doc.translation) show(known);
       return;
     }
-    const known = translations.findIndex((t) => t.target === target && t.censors === censors);
-    if (known >= 0) return show(known);
     setBusy("Traduciendo…");
     try {
       const found = await askEngine({ cmd: "translate", target, offline }, [base, readable(base)]);
-      setTranslations([...translations, { image: found.image!, lines: found.lines, target, censors }]);
+      setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
       show(translations.length);
       setTool("text-select");
     } catch (error) {
@@ -440,6 +441,10 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   }
 
   function move(event: React.PointerEvent) {
+    const [px, py] = position(event);
+    const reading = tool === "text-select" || tool === "select";
+    setHovered((reading && !selecting.current && !gesture && translation?.blocks?.find((b) =>
+      px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height)) || null);
     if (selecting.current) {
       const to = textAt(lines, position(event));
       if (to) setRange([selecting.current, to]);
@@ -626,7 +631,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     : CLICK_TOOLS.has(tool) ? "default" : "crosshair";
 
   return (
-    <div className={tool === "text-select" ? "editor with-panel" : "editor"}>
+    <div className="editor">
       <header>
         <button onClick={onBack}>← Volver</button>
         <button onClick={() => setHistory(undo)} disabled={!history.past.length} title="Ctrl+Z">Deshacer</button>
@@ -662,13 +667,18 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           Censurar
         </button>
         <button
-          onClick={() => void translate()}
-          disabled={!!busy}
+          onClick={() => void translate(target)}
+          disabled={!!busy || history.doc.translation !== null}
           title="Traducir sobre la imagen. En línea envía el texto leído a Google."
         >
-          {history.doc.translation === null ? "Traducir" : "Original"}
+          Traducir
         </button>
-        <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Idioma">
+        <select value={target} aria-label="Idioma" disabled={!!busy}
+          onChange={(e) => {
+            setTarget(e.target.value);
+            // Con la traducción a la vista, cambiar de idioma la rehace.
+            if (history.doc.translation !== null) void translate(e.target.value);
+          }}>
           {LANGUAGES.map(([code, name]) => (
             <option key={code} value={code}>{name}</option>
           ))}
@@ -715,11 +725,21 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={up}
+            onPointerLeave={() => setHovered(null)}
             onDoubleClick={(event) => {
               const at = tool === "text-select" ? textAt(lines, position(event as never)) : null;
               if (at) setRange(wordAt(lines, at));
             }}
           />
+          {hovered && translation && (
+            <div className="original" role="tooltip" style={{
+              left: (hovered.x - view.x) * scale,
+              top: (hovered.y + hovered.height - view.y) * scale + 6,
+              minWidth: Math.min(220, hovered.width * scale),
+            }}>
+              {hovered.original}
+            </div>
+          )}
           {tool === "text-select" &&
             lines.map((line, i) => <div key={i} className="textline" style={place(line)} />)}
           {tool === "text-select" &&
@@ -751,9 +771,13 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           )}
         </div>
       </div>
-      {tool === "text-select" && (
-        <TextPanel source={readText} partial={!!picked} target={target} offline={offline}
-          language={LANGUAGES.find(([code]) => code === target)![1]} onNotice={setNotice} />
+      {(translation || translations.length > 0) && (
+        <div className="versions" role="group" aria-label="Versión de la imagen">
+          <button className={translation ? "" : "active"} aria-pressed={!translation}
+            onClick={showOriginal} disabled={!!busy}>Original</button>
+          <button className={translation ? "active" : ""} aria-pressed={!!translation}
+            onClick={() => void translate(target)} disabled={!!busy}>Traducción</button>
+        </div>
       )}
       <footer>
         <span>{view.width} × {view.height} px</span>

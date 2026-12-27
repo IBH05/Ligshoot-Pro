@@ -185,8 +185,6 @@ try {
   const read = await until("el texto en el portapapeles", async () => system("clipboardtext"), 5000);
   check(/weather/i.test(read) && /garden/i.test(read), `el OCR lee: ${read.replace(/\s+/g, " ")}`);
   await main.screenshot({ path: join(out, "4-texto.png") });
-  const panelText = (name) => main.getByRole("textbox", { name }).inputValue();
-  check(/weather/i.test(await panelText("Texto leído")), "el panel muestra el texto leído");
 
   // La traducción en línea es de un tercero: si no contesta, no es un fallo de la app.
   started = Date.now();
@@ -202,7 +200,17 @@ try {
     await main.keyboard.press("Control+c");
     const translated = await until("la traducción copiada", async () => system("clipboardtext"), 5000);
     check(/jard[ií]n|tiempo|hoy/i.test(translated), `traduce (${Date.now() - started} ms): ${translated.replace(/\s+/g, " ")}`);
+    const paragraph = await main.locator(".textline").first().boundingBox();
+    await main.mouse.move(paragraph.x + paragraph.width / 2, paragraph.y + paragraph.height / 2);
+    const tip = await main.getByRole("tooltip").innerText({ timeout: 5000 });
+    check(/weather|garden/i.test(tip), "sobre la traducción se ve el original");
     await main.screenshot({ path: join(out, "5-traduccion.png") });
+    const version = (name) => main.getByRole("button", { name, exact: true });
+    await version("Original").click();
+    await until("volver al original", async () => (await version("Original").getAttribute("aria-pressed")) === "true", 5000);
+    await version("Traducción").click();
+    await until("volver a la traducción", async () => (await version("Traducción").getAttribute("aria-pressed")) === "true", 5000);
+    check(true, "alterna entre original y traducción");
   } else {
     console.log(`dato  sin traducción en línea: ${await main.getByRole("status").textContent().catch(() => "?")}`);
   }
@@ -263,13 +271,6 @@ try {
     await main.getByRole("button", { name: "Editar" }).click();
     await main.locator(".paper canvas").waitFor();
     await sleep(500);
-    await main.keyboard.press("o");
-    await main.locator(".textline").first().waitFor({ timeout: 90000 });
-    await main.getByRole("button", { name: "Ver traducción" }).click();
-    const aside = await until("la traducción en el panel", () => panelText("Traducción"), 90000);
-    check(/jard[ií]n|tiempo|hoy/i.test(aside), `el panel traduce sin internet: ${aside.replace(/\s+/g, " ")}`);
-    await main.screenshot({ path: join(out, "9-panel.png") });
-    await main.keyboard.press("v");
     await main.getByRole("button", { name: "Traducir" }).click();
     await main.getByRole("button", { name: "Original" }).waitFor({ timeout: 90000 });
     await main.locator(".textline").first().waitFor({ timeout: 30000 });

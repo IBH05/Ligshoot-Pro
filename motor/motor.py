@@ -1,7 +1,7 @@
 """Motor de texto para la interfaz web: OCR y traducción sobre la imagen.
 
 Habla por la entrada y salida estándar. Cada petición es una línea JSON seguida
-de `bytes` bytes (imágenes RGBA o texto UTF-8); cada respuesta, igual.
+de `bytes` bytes (imágenes RGBA); cada respuesta, igual.
 """
 
 import json
@@ -17,8 +17,7 @@ import numpy as np  # noqa: E402
 from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
-from core import (image_translation, ocr_engine, offline_translation, privacy,  # noqa: E402
-                  translator)
+from core import image_translation, ocr_engine, offline_translation, privacy  # noqa: E402
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
@@ -86,22 +85,12 @@ def handle(request, payload):
         if command == "download":
             _start_download(request.get("target"))
         return _status(), b""
-    if command == "translate_text":
-        # El texto viaja en los bytes: las cabeceras de la petición son ASCII.
-        text = payload.decode("utf-8")
-        result = translator.translate(text, request.get("target", "es"),
-                                      bool(request.get("offline")))
-        return {"text": result}, b""
     width, height = int(request["width"]), int(request["height"])
 
     if command == "ocr":
         visible, = _images(payload, width, height, 1)
         found = ocr_engine.recognize(visible)
-        # Los párrafos unen los renglones de una frase: así se traduce mejor.
-        paragraphs = [b.text for b in
-                      image_translation.group_blocks(found["segments"])]
-        return {"lines": _lines(found["segments"], found["words"]),
-                "paragraphs": paragraphs}, b""
+        return {"lines": _lines(found["segments"], found["words"])}, b""
 
     if command == "censor":
         # Con la traducción a la vista llegan las dos imágenes: cada dato se
@@ -133,7 +122,10 @@ def handle(request, payload):
 
         lines = _lines(placed[0] + untouched(found["segments"]),
                        placed[1] + untouched(found["words"]))
-        return {"lines": lines}, _rgba(image)
+        # Para ver sobre la imagen qué decía cada párrafo traducido.
+        originals = [dict(zip(("x", "y", "width", "height"), map(int, b.box)),
+                          original=b.text) for b in changed]
+        return {"lines": lines, "blocks": originals}, _rgba(image)
 
     raise ValueError(f"Orden desconocida: {command}")
 

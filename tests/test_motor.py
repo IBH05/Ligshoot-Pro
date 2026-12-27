@@ -78,17 +78,6 @@ class MotorTest(unittest.TestCase):
         self.assertEqual(line["text"], "Hello world")
         self.assertEqual(len(line["xs"]), len(line["text"]) + 1)
         self.assertEqual(data, b"")
-        self.assertEqual(response["paragraphs"], ["Hello world"])
-
-    def test_translates_plain_text_with_accents(self):
-        with mock.patch.object(motor.translator, "translate",
-                               return_value="Adiós, niño") as translate:
-            (response, _), = ask([(
-                {"cmd": "translate_text", "target": "es", "offline": True},
-                "Goodbye, niño".encode())])
-        self.assertEqual(response["text"], "Adiós, niño")
-        translate.assert_called_once_with("Goodbye, niño", "es", True)
-        self.ocr.assert_not_called()
 
     def test_translate_reads_only_the_censored_image(self):
         visible = bytes([0, 0, 0, 255]) * (200 * 60)
@@ -100,6 +89,8 @@ class MotorTest(unittest.TestCase):
         self.assertTrue(response["ok"], response)
         self.assertEqual(len(data), 200 * 60 * 4)
         self.assertEqual(response["lines"][0]["text"], "Hola mundo")
+        self.assertEqual(response["blocks"], [{"x": 10, "y": 10, "width": 110,
+                                               "height": 20, "original": "Hello world"}])
         self.assertEqual(int(np.max(self.ocr.call_args.args[0])), 0)
 
     def test_censor_returns_each_sensitive_box_once(self):

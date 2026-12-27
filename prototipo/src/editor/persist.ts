@@ -1,11 +1,17 @@
 /** Guardar y recuperar lo hecho sobre una captura del historial. */
 import { invoke } from "@tauri-apps/api/core";
-import type { Doc } from "./model";
+import type { Box, Doc } from "./model";
 import type { Line } from "./textlayer";
+
+export interface Block extends Box {
+  original: string;
+}
 
 export interface Translation {
   image: HTMLCanvasElement;
   lines: Line[];
+  /** Los párrafos traducidos y lo que decían; falta en traducciones antiguas. */
+  blocks?: Block[];
   target: string;
   /** Censuras que había al traducir. */
   censors: string;
@@ -24,7 +30,9 @@ export function serialize({ doc, translations }: Work): string | null {
   if (!doc.items.length && !doc.crop && !shown) return null;
   const stored: Stored = {
     doc: { ...doc, translation: shown ? 0 : null },
-    translation: shown ? { lines: shown.lines, target: shown.target, censors: shown.censors } : null,
+    translation: shown
+      ? { lines: shown.lines, blocks: shown.blocks, target: shown.target, censors: shown.censors }
+      : null,
   };
   return JSON.stringify(stored);
 }
