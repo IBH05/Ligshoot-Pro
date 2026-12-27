@@ -1,0 +1,110 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import { hotkeyText } from "./hotkey";
+
+interface View {
+  hotkey: string;
+  saveDir: string;
+  customDir: boolean;
+  historyLimit: number;
+  autostart: boolean;
+}
+
+const LIMITS = [0, 25, 50, 100, 250, 500];
+
+export function Settings({ onBack }: { onBack: () => void }) {
+  const [view, setView] = useState<View | null>(null);
+  const [error, setError] = useState("");
+  const [recording, setRecording] = useState(false);
+
+  const run = (command: string, args?: Record<string, unknown>) => {
+    setError("");
+    void invoke<View>(command, args).then(setView, (reason) => setError(String(reason)));
+  };
+  const change = (value: Record<string, unknown>) => run("settings_set", { change: value });
+  useEffect(() => run("settings_get"), []);
+
+  useEffect(() => {
+    if (!recording) return;
+    const take = (event: KeyboardEvent) => {
+      // Windows solo avisa de Impr Pant al soltarla.
+      if (event.type === "keyup" && event.code !== "PrintScreen") return;
+      event.preventDefault();
+      if (event.code === "Escape") return setRecording(false);
+      const text = hotkeyText(event);
+      if (!text) return;
+      setRecording(false);
+      change({ hotkey: text });
+    };
+    addEventListener("keydown", take);
+    addEventListener("keyup", take);
+    return () => {
+      removeEventListener("keydown", take);
+      removeEventListener("keyup", take);
+    };
+  }, [recording]);
+
+  return (
+    <main className="settings">
+      <header>
+        <h1>Ajustes</h1>
+        <button onClick={onBack}>← Volver</button>
+      </header>
+      {error && <p className="warning" role="alert">{error}</p>}
+      {view && (
+        <>
+          <section>
+            <div>
+              <b>Atajo para capturar</b>
+              <span>Funciona desde cualquier programa.</span>
+            </div>
+            <button className="field" onClick={() => setRecording(!recording)} onBlur={() => setRecording(false)}>
+              {recording ? "Pulsa la combinación… (Esc cancela)" : <kbd>{view.hotkey}</kbd>}
+            </button>
+          </section>
+          <section>
+            <div>
+              <b>Carpeta de las capturas guardadas</b>
+              <span className="path">{view.saveDir}</span>
+            </div>
+            <span className="actions">
+              {view.customDir && <button onClick={() => change({ defaultDir: true })}>Restablecer</button>}
+              <button className="field" onClick={() => run("settings_pick_folder")}>Cambiar…</button>
+            </span>
+          </section>
+          <section>
+            <div>
+              <b>Historial</b>
+              <span>
+                {view.historyLimit
+                  ? "Al pasar del límite, la siguiente captura borra las más antiguas."
+                  : "Las nuevas no se guardan en disco. Las ya guardadas siguen hasta que las borres."}
+              </span>
+            </div>
+            <select
+              aria-label="Capturas en el historial"
+              value={view.historyLimit}
+              onChange={(e) => change({ historyLimit: Number(e.target.value) })}
+            >
+              {[...new Set([...LIMITS, view.historyLimit])].sort((a, b) => a - b).map((limit) => (
+                <option key={limit} value={limit}>
+                  {limit ? `${limit} capturas` : "Desactivado"}
+                </option>
+              ))}
+            </select>
+          </section>
+          <section>
+            <label htmlFor="autostart">
+              <b>Abrir al iniciar Windows</b>
+              <span>Se queda en la bandeja. Si mueves el programa, vuelve a activarlo.</span>
+            </label>
+            <input
+              id="autostart" type="checkbox" checked={view.autostart}
+              onChange={(e) => change({ autostart: e.target.checked })}
+            />
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

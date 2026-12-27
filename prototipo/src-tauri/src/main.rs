@@ -6,6 +6,7 @@ mod frame;
 mod history;
 mod platform;
 mod selection;
+mod settings;
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -19,9 +20,10 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-const HOTKEY: &str = "Ctrl+Shift+X";
 /// Si en este tiempo no se ve el overlay, algo falló: no se deja la pantalla tomada.
 const WATCHDOG: Duration = Duration::from_secs(4);
 const REPORTS: usize = 50;
@@ -42,7 +44,13 @@ struct Shared {
     session: Session,
     reports: Vec<Report>,
     hotkey_error: Option<String>,
+    /// La última captura cuando el historial está desactivado: solo en memoria.
+    unsaved: Option<(u64, Frame)>,
 }
+
+type Config = Mutex<settings::Settings>;
+/// Con esto arranca Windows: la app se queda en la bandeja sin abrir ventana.
+const HIDDEN: &str = "--oculto";
 
 type Store = Mutex<Shared>;
 
@@ -58,6 +66,8 @@ struct Report {
     error: Option<String>,
     /// Su identificador en el historial.
     entry: Option<u64>,
+    /// No está en disco: el historial estaba desactivado.
+    temporary: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -77,7 +87,7 @@ struct Selection {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct State {
-    hotkey: &'static str,
+    hotkey: String,
     hotkey_error: Option<String>,
     memory_mb: Option<u64>,
     reports: Vec<Report>,
@@ -88,6 +98,13 @@ fn lock(app: &AppHandle) -> MutexGuard<'_, Shared> {
         .inner()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn config(app: &AppHandle) -> settings::Settings {
+    app.state::<Config>()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 fn overlay(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
@@ -209,6 +226,7 @@ fn fail(app: &AppHandle, message: &str) {
             path: None,
             error: Some(message.to_owned()),
             entry: None,
+            temporary: false,
         });
     }
     show_main(app);
@@ -242,12 +260,16 @@ fn history_folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(data.join("historial"))
 }
 
+fn save_folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    if let Some(folder) = config(app).save_dir {
+        return Ok(folder);
+    }
+    let pictures = app.path().picture_dir().map_err(|e| e.to_string())?;
+    Ok(pictures.join("QuickSnap prototipo"))
+}
+
 fn save(frame: &Frame, app: &AppHandle) -> Result<String, String> {
-    let folder = app
-        .path()
-        .picture_dir()
-        .map_err(|e| e.to_string())?
-        .join("QuickSnap prototipo");
+    let folder = save_folder(app)?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -362,7 +384,11 @@ async fn accept(app: AppHandle, save: bool) {
     } else {
         copy(&part).map(|()| None)
     };
-    let entry = history_folder(&app).and_then(|folder| history::add(&folder, &part));
+    let limit = config(&app).history_limit;
+    let entry = match limit {
+        0 => history::now(),
+        _ => history_folder(&app).and_then(|folder| history::add(&folder, &part, limit)),
+    };
     let entry_error = entry.as_ref().err().map(|e| format!("Sin historial: {e}"));
     {
         let mut shared = lock(&app);
@@ -374,10 +400,15 @@ async fn accept(app: AppHandle, save: bool) {
             visible_ms,
             path: result.as_ref().ok().cloned().flatten(),
             error: result.err().or(entry_error),
-            entry: entry.ok(),
+            entry: entry.as_ref().ok().copied(),
+            temporary: limit == 0,
         });
         let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);
+        shared.unsaved = match (limit, entry) {
+            (0, Ok(entry)) => Some((entry, part)),
+            _ => None,
+        };
     }
     show_main(&app);
 }
@@ -390,9 +421,10 @@ async fn cancel(app: AppHandle) {
 #[tauri::command]
 async fn state(app: AppHandle) -> State {
     let memory_mb = platform::memory_mb();
+    let hotkey = config(&app).hotkey;
     let shared = lock(&app);
     State {
-        hotkey: HOTKEY,
+        hotkey,
         hotkey_error: shared.hotkey_error.clone(),
         memory_mb,
         reports: shared.reports.clone(),
@@ -402,9 +434,18 @@ async fn state(app: AppHandle) -> State {
 /// Los píxeles RGBA de una captura del historial, para el editor.
 #[tauri::command]
 async fn last_image(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
-    history::read(&history_folder(&app)?, id, false)
-        .and_then(|png| Frame::from_png(&png))
-        .map(|frame| tauri::ipc::Response::new(frame.rgba()))
+    let unsaved = lock(&app)
+        .unsaved
+        .as_ref()
+        .filter(|(entry, _)| *entry == id)
+        .map(|(_, frame)| frame.rgba());
+    let folder = history_folder(&app)?;
+    unsaved
+        .or_else(|| {
+            let png = history::read(&folder, id, false)?;
+            Some(Frame::from_png(&png)?.rgba())
+        })
+        .map(tauri::ipc::Response::new)
         .ok_or_else(|| "Esa captura ya no está en el historial".into())
 }
 
@@ -487,6 +528,117 @@ async fn export(
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    hotkey: String,
+    save_dir: String,
+    custom_dir: bool,
+    history_limit: usize,
+    autostart: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Change {
+    hotkey: Option<String>,
+    history_limit: Option<usize>,
+    autostart: Option<bool>,
+    #[serde(default)]
+    default_dir: bool,
+}
+
+fn view(app: &AppHandle) -> Result<SettingsView, String> {
+    let current = config(app);
+    Ok(SettingsView {
+        save_dir: save_folder(app)?.display().to_string(),
+        custom_dir: current.save_dir.is_some(),
+        hotkey: current.hotkey,
+        history_limit: current.history_limit,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+    })
+}
+
+/// Cambia los ajustes y los escribe; si no se pueden escribir, no cambian.
+fn update(app: &AppHandle, change: impl FnOnce(&mut settings::Settings)) -> Result<(), String> {
+    let path = settings_file(app)?;
+    let state = app.state::<Config>();
+    let mut current = state.lock().unwrap_or_else(|p| p.into_inner());
+    let mut next = current.clone();
+    change(&mut next);
+    settings::save(&path, &next)?;
+    *current = next;
+    Ok(())
+}
+
+fn settings_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let folder = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(folder.join("ajustes.json"))
+}
+
+/// Cambia el atajo; si Windows no lo concede, se queda el anterior.
+fn change_hotkey(app: &AppHandle, text: &str) -> Result<(), String> {
+    let wanted = settings::check_hotkey(text)?;
+    let old = settings::check_hotkey(&config(app).hotkey)?;
+    let keys = app.global_shortcut();
+    if wanted != old || !keys.is_registered(old) {
+        keys.register(wanted)
+            .map_err(|_| format!("{text} ya lo usa Windows u otro programa"))?;
+        if let Err(error) = update(app, |s| s.hotkey = text.to_owned()) {
+            let _ = keys.unregister(wanted);
+            return Err(error);
+        }
+        if wanted != old {
+            let _ = keys.unregister(old);
+        }
+    }
+    lock(app).hotkey_error = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn settings_get(app: AppHandle) -> Result<SettingsView, String> {
+    view(&app)
+}
+
+#[tauri::command]
+async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, String> {
+    if let Some(hotkey) = &change.hotkey {
+        change_hotkey(&app, hotkey)?;
+    }
+    if let Some(limit) = change.history_limit {
+        update(&app, |s| s.history_limit = limit)?;
+    }
+    if change.default_dir {
+        update(&app, |s| s.save_dir = None)?;
+    }
+    if let Some(wanted) = change.autostart {
+        let launcher = app.autolaunch();
+        let result = if wanted {
+            launcher.enable()
+        } else {
+            launcher.disable()
+        };
+        result.map_err(|e| format!("No se pudo cambiar el arranque con Windows: {e}"))?;
+    }
+    let _ = app.emit("changed", ());
+    view(&app)
+}
+
+/// Abre el selector de carpetas de Windows.
+#[tauri::command]
+async fn settings_pick_folder(app: AppHandle) -> Result<SettingsView, String> {
+    let mut dialog = app.dialog().file().set_title("Dónde guardar las capturas");
+    if let Some(main) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&main);
+    }
+    if let Some(chosen) = dialog.blocking_pick_folder() {
+        let folder = chosen.into_path().map_err(|e| e.to_string())?;
+        update(&app, |s| s.save_dir = Some(folder))?;
+    }
+    view(&app)
+}
+
 /// Pasa una petición (OCR o traducción) al motor de Python.
 #[tauri::command]
 async fn text_engine(
@@ -523,6 +675,14 @@ fn serve(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
     // convertFileSrc codifica la barra de la ruta.
     let path = path.trim_start_matches('/').replace("%2F", "/");
     let (first, second) = path.split_once('/')?;
+    if first == "full" {
+        let shared = lock(app);
+        if let Some((entry, frame)) = &shared.unsaved {
+            if second.parse() == Ok(*entry) {
+                return Some(("image/bmp", frame.bmp()));
+            }
+        }
+    }
     if matches!(first, "full" | "mini") {
         let folder = history_folder(app).ok()?;
         let png = history::read(&folder, second.parse().ok()?, first == "mini")?;
@@ -557,6 +717,11 @@ fn main() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ))
         .manage(Store::default())
         .manage(engine::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
@@ -578,6 +743,9 @@ fn main() {
             last_image,
             history_list,
             history_delete,
+            settings_get,
+            settings_set,
+            settings_pick_folder,
             history_edits,
             history_edits_save,
             history_image,
@@ -587,10 +755,22 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle();
-            if let Err(error) = handle.global_shortcut().register(HOTKEY) {
+            let loaded = settings::load(&settings_file(handle)?);
+            let hotkey = loaded.hotkey.clone();
+            app.manage(Config::new(loaded));
+            let registered = settings::check_hotkey(&hotkey).and_then(|key| {
+                handle
+                    .global_shortcut()
+                    .register(key)
+                    .map_err(|e| e.to_string())
+            });
+            if let Err(error) = registered {
                 lock(handle).hotkey_error = Some(format!(
-                    "El atajo {HOTKEY} está ocupado; usa el botón. ({error})"
+                    "El atajo {hotkey} está ocupado; cámbialo en Ajustes. ({error})"
                 ));
+            }
+            if !std::env::args().any(|arg| arg == HIDDEN) {
+                show_main(handle);
             }
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;

@@ -63,10 +63,10 @@ async function open(area, text) {
 const errors = [];
 
 /** Abre la app y se conecta a sus ventanas. */
-async function start() {
+async function start(args = []) {
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
   // El motor de texto se cierra a los 20 s sin uso (5 min fuera de la prueba).
-  app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20" } });
+  app = spawn(exe, args, { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20" } });
   browser = await until("conectar con WebView2", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 40000);
   let seen = [];
   const pages = await until("las ventanas", async () => {
@@ -317,6 +317,55 @@ try {
   await kept.first().locator(".delete").click();
   await until("que se borre", async () => (await kept.count()) === before - 1, 5000);
   check(true, "se puede borrar una captura");
+
+  // --- ajustes -----------------------------------------------------------
+  const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
+  const settings = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));
+  await openSettings();
+  await main.locator(".settings kbd").click();
+  await main.keyboard.press("Control+Alt+K");
+  await until("el atajo nuevo", async () => (await settings()).hotkey === "Ctrl+Alt+K", 5000);
+  await main.getByRole("combobox", { name: "Capturas en el historial" }).selectOption("0");
+  await main.getByRole("checkbox").check();
+  await until("el arranque con Windows", async () => (await settings()).autostart, 5000);
+  const run = () => execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"],
+    { encoding: "utf8" });
+  check(run().includes("--oculto"), "queda apuntado al inicio de Windows, en la bandeja");
+  await main.screenshot({ path: join(out, "8-ajustes.png") });
+  await main.getByRole("button", { name: /Volver/ }).click();
+
+  const stored = await main.locator(".history li").count();
+  const captures = (await state()).reports.length;
+  target = await open(RED);
+  system("hotkey", { Text: "17,18,75" }); // Ctrl, Alt, K
+  await until("la selección con el atajo nuevo", shown);
+  check(true, "el atajo nuevo abre la selección");
+  await sleep(600);
+  system("drag", { X: RED.X, Y: RED.Y, X2: RED.X + RED.X2 - 1, Y2: RED.Y + RED.Y2 - 1 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("enter");
+  await until("la captura sin historial", async () => (await state()).reports.length === captures + 1);
+  target.kill();
+  await main.getByRole("button", { name: "Editar" }).click();
+  const loose = main.locator(".paper canvas");
+  await until("la captura sin guardar en el editor", () =>
+    loose.evaluate((c) => c.width === 300 && c.getContext("2d").getImageData(5, 5, 1, 1).data[0] === 255));
+  await main.getByRole("button", { name: /Volver/ }).click();
+  check((await main.locator(".history li").count()) === stored, "sin historial no se guarda, pero se puede editar");
+
+  // Los ajustes siguen tras reiniciar, y con --oculto no aparece la ventana.
+  await browser.close().catch(() => undefined);
+  app.kill();
+  await sleep(4000);
+  ({ main, overlay } = await start(["--oculto"]));
+  const after = await settings();
+  check(after.hotkey === "Ctrl+Alt+K" && after.historyLimit === 0 && after.autostart,
+    "los ajustes siguen tras reiniciar");
+  const visible = () => main.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible", { label: "main" }));
+  check((await visible()) === false, "con --oculto arranca en la bandeja");
+  await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_set", { change: { autostart: false } }));
+  check(!run().includes("--oculto"), "se quita del inicio de Windows");
 
   check(errors.length === 0, `sin errores en las ventanas ${errors.join(" | ")}`);
 } catch (error) {

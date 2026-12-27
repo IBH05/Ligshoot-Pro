@@ -35,8 +35,11 @@ switch ($Action) {
     [Windows.Forms.Application]::Run($form)
   }
   'hotkey' {
-    foreach ($code in 0x11, 0x10, 0x58) { Key $code $false }   # Ctrl, Shift, X
-    foreach ($code in 0x58, 0x10, 0x11) { Key $code $true }
+    # Códigos de tecla separados por comas; sin ellos, Ctrl, Shift, X.
+    $codes = @(if ($Text) { $Text.Split(',') } else { 0x11, 0x10, 0x58 })
+    foreach ($code in $codes) { Key $code $false }
+    [Array]::Reverse($codes)
+    foreach ($code in $codes) { Key $code $true }
   }
   'enter' { Key 0x0D $false; Key 0x0D $true }
   'escape' { Key 0x1B $false; Key 0x1B $true }

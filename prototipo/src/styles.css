@@ -77,3 +77,13 @@ body.overlay { background: #000; overflow: hidden; }
 .history .delete { position: absolute; top: 10px; right: 10px; padding: 3px 8px; background: #101218e6; opacity: 0; }
 .history li:hover .delete, .history .delete:focus-visible { opacity: 1; }
 button.danger { background: #b3362c; }
+
+/* ajustes */
+.actions { display: flex; gap: 8px; align-items: center; }
+.settings section { display: flex; justify-content: space-between; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.settings section div, .settings label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.settings section span:not(.actions) { color: var(--muted); font-size: 13px; }
+.settings .path { overflow-wrap: anywhere; user-select: text; }
+.settings .field { border: 1px solid var(--line); white-space: nowrap; }
+.settings select { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px; }
+.settings input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }

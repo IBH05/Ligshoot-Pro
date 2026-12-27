@@ -3,6 +3,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "QuickSnap (prototipo)",
         "width": 920,
         "height": 660,

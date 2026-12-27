@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { History } from "./History";
+import { Settings } from "./Settings";
 import type { Entry, State } from "./types";
 
 function median(values: number[]) {
@@ -28,6 +29,7 @@ export function Home() {
   const [state, setState] = useState<State | null>(null);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [configuring, setConfiguring] = useState(false);
 
   useEffect(() => {
     const refresh = () => void invoke<State>("state").then(setState);
@@ -48,8 +50,12 @@ export function Home() {
 
   if (!state) return null;
   if (editing) return <Editor capture={editing} onBack={() => setEditing(null)} />;
+  if (configuring) return <Settings onBack={() => setConfiguring(false)} />;
   const last = state.reports.at(-1);
-  const saved = entries.find((entry) => entry.id === last?.entry);
+  const saved: Entry | undefined =
+    last?.temporary && last.entry !== null
+      ? { id: last.entry, width: last.width, height: last.height, edited: false, temporary: true }
+      : entries.find((entry) => entry.id === last?.entry);
   const visible = state.reports.flatMap((r) => (r.visibleMs === null ? [] : [r.visibleMs]));
 
   return (
@@ -59,9 +65,12 @@ export function Home() {
           <h1>QuickSnap</h1>
           <p>Prototipo de la nueva interfaz</p>
         </div>
-        <button className="primary" onClick={() => void invoke("capture")}>
-          Capturar <kbd>{state.hotkey}</kbd>
-        </button>
+        <span className="actions">
+          <button onClick={() => setConfiguring(true)}>Ajustes</button>
+          <button className="primary" onClick={() => void invoke("capture")}>
+            Capturar <kbd>{state.hotkey}</kbd>
+          </button>
+        </span>
       </header>
       {state.hotkeyError && <p className="warning">{state.hotkeyError}</p>}
 

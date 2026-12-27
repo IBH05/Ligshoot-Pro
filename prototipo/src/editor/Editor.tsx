@@ -53,7 +53,7 @@ type Props = { capture: Entry; onBack: () => void };
 export function Editor(props: Props) {
   const id = props.capture.id;
   const [initial, setInitial] = useState<{ work: Work | null; problem: string } | null>(
-    () => (saved.has(id) ? { work: null, problem: "" } : null),
+    () => (saved.has(id) || props.capture.temporary ? { work: null, problem: "" } : null),
   );
   useEffect(() => {
     if (initial) return;
@@ -129,7 +129,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const onDisk = useRef(history.doc);
   const pending = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (history.doc === onDisk.current) return;
+    if (capture.temporary || history.doc === onDisk.current) return;
     const run = () => {
       pending.current = null;
       onDisk.current = history.doc;

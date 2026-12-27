@@ -10,8 +10,6 @@ use serde::Serialize;
 
 use crate::frame::Frame;
 
-/// A partir de aquí se borran las más antiguas.
-pub const LIMIT: usize = 100;
 const THUMB: i32 = 360;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -70,18 +68,24 @@ pub fn list(folder: &Path) -> Vec<Entry> {
         .collect()
 }
 
-pub fn add(folder: &Path, frame: &Frame) -> Result<u64, String> {
-    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let now = SystemTime::now()
+/// Los milisegundos de ahora, que sirven de identificador.
+pub fn now() -> Result<u64, String> {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis() as u64;
+        .map(|time| time.as_millis() as u64)
+        .map_err(|e| e.to_string())
+}
+
+/// Guarda la captura y deja como mucho `limit` (al menos esta).
+pub fn add(folder: &Path, frame: &Frame, limit: usize) -> Result<u64, String> {
+    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let now = now()?;
     // Nunca se repite ni retrocede, aunque el reloj lo haga.
     let id = ids(folder).first().map_or(now, |last| now.max(last + 1));
     fs::write(file(folder, id, THUMBNAIL), frame.thumbnail(THUMB).png()?)
         .map_err(|e| e.to_string())?;
     fs::write(file(folder, id, IMAGE), frame.png()?).map_err(|e| e.to_string())?;
-    for old in ids(folder).into_iter().skip(LIMIT) {
+    for old in ids(folder).into_iter().skip(limit.max(1)) {
         remove(folder, old)?;
     }
     Ok(id)
@@ -172,8 +176,8 @@ mod tests {
     fn keeps_captures_newest_first_and_deletes_them() {
         let folder = Folder::new("lista");
         assert!(list(&folder.0).is_empty());
-        let first = add(&folder.0, &frame(8, 4)).unwrap();
-        let second = add(&folder.0, &frame(500, 250)).unwrap();
+        let first = add(&folder.0, &frame(8, 4), 100).unwrap();
+        let second = add(&folder.0, &frame(500, 250), 100).unwrap();
         assert!(second > first);
         let entries = list(&folder.0);
         assert_eq!(
@@ -206,7 +210,7 @@ mod tests {
     fn edits_live_beside_the_capture_and_go_with_it() {
         let folder = Folder::new("notas");
         assert!(save_edits(&folder.0, 1, Some("{}")).is_err()); // no existe
-        let id = add(&folder.0, &frame(8, 4)).unwrap();
+        let id = add(&folder.0, &frame(8, 4), 100).unwrap();
         assert_eq!(edits(&folder.0, id), None);
         save_edits(&folder.0, id, Some("uno")).unwrap();
         save_edits(&folder.0, id, Some("año")).unwrap();
@@ -226,12 +230,12 @@ mod tests {
     fn drops_the_oldest_past_the_limit() {
         let folder = Folder::new("limite");
         let small = frame(2, 2);
-        let first = add(&folder.0, &small).unwrap();
-        for _ in 0..LIMIT {
-            add(&folder.0, &small).unwrap();
+        let first = add(&folder.0, &small, 3).unwrap();
+        for _ in 0..3 {
+            add(&folder.0, &small, 3).unwrap();
         }
         let entries = list(&folder.0);
-        assert_eq!(entries.len(), LIMIT);
+        assert_eq!(entries.len(), 3);
         assert!(entries.iter().all(|e| e.id != first));
     }
 }

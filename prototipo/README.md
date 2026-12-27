@@ -10,9 +10,17 @@ resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
 objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
 con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
 
+## Ajustes
+
+Atajo de captura, carpeta donde guardar, cuántas capturas conserva el historial (o
+desactivarlo) y abrir al iniciar Windows, en la bandeja. Se guardan en
+`%APPDATA%\com.quicksnap.prototipo\ajustes.json`. El atajo necesita Ctrl, Alt o
+Windows, o ser una tecla F o Impr Pant. Con el historial desactivado la última captura
+se puede editar, pero vive solo en memoria.
+
 ## Historial
 
-Las 100 últimas capturas quedan en la pantalla principal para volver a abrirlas, con
+Las últimas capturas (100 salvo que lo cambies) quedan en la pantalla principal para volver a abrirlas, con
 sus anotaciones, recorte y la traducción que estuviera a la vista (marcadas como
 «editada»). Lo anotado se guarda aparte: la captura original **no se modifica**, así que
 lo que taparas sigue en `%LOCALAPPDATA%\com.quicksnap.prototipo\historial`, en esta

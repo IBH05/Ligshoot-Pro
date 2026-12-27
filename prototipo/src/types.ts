@@ -29,6 +29,8 @@ export interface Report {
   error: string | null;
   /** Su identificador en el historial. */
   entry: number | null;
+  /** No está en disco: el historial estaba desactivado. */
+  temporary: boolean;
 }
 
 /** Una captura guardada; `id` son los milisegundos en que se hizo. */
@@ -38,6 +40,8 @@ export interface Entry {
   height: number;
   /** Tiene anotaciones guardadas. */
   edited: boolean;
+  /** Solo en memoria: no se le guardan las anotaciones. */
+  temporary?: boolean;
 }
 
 export interface State {
