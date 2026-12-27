@@ -323,9 +323,14 @@ try {
   await until("la captura antigua en el editor", () =>
     old.evaluate((c) => c.width === 300 && c.getContext("2d").getImageData(5, 5, 1, 1).data[0] === 255));
   check(true, "una captura antigua se abre en el editor");
-  // En la primera captura se tapó el centro con un bloque antes de reiniciar.
-  check(await old.evaluate((c) => c.getContext("2d").getImageData(150, 100, 1, 1).data[0]) === 17,
-    "conserva sus anotaciones tras reiniciar");
+  // En la primera captura se tapó el centro con un bloque: al salir del editor
+  // quedó grabado en el disco y dejó de ser una anotación.
+  const oldest = (await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("history_list"))).at(-1);
+  const burnt = await main.evaluate(async (id) => {
+    const rgba = new Uint8Array(await window.__TAURI_INTERNALS__.invoke("last_image", { id }));
+    return rgba[(100 * 300 + 150) * 4];
+  }, oldest.id);
+  check(burnt === 17 && !oldest.edited, "el bloque puesto en el editor queda grabado en la imagen guardada");
   await main.getByRole("button", { name: /Volver/ }).click();
   await kept.first().hover();
   await kept.first().locator(".delete").click();

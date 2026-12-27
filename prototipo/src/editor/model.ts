@@ -65,6 +65,10 @@ export function redo(history: History): History {
 export const hides = (item: Item) =>
   item.kind === "redact" || item.kind === "pixelate" || item.kind === "blur" || item.kind === "erase";
 
+/** Qué está tapado: cambia si cambia lo que se puede leer de la imagen. */
+export const censorKey = (items: Item[]) =>
+  JSON.stringify(items.filter(hides).map((i) => [i.points, i.width]));
+
 /** Radio del borrador mágico para un grosor dado. */
 export const brushRadius = (width: number) => width * 3;
 

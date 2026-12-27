@@ -3,12 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Entry } from "../types";
 import { Icon } from "./icons";
 import {
-  bounds, boxHandles, brushRadius, clampZoom, commit, empty, handles, hides, hit, moved, nextStep, redo, resize,
+  bounds, boxHandles, brushRadius, censorKey, clampZoom, commit, empty, handles, hides, hit, moved, nextStep, redo, resize,
   resizeBox, snapCrop, textSize, undo,
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
-import { load, store, type Translation, type Work, type Block } from "./persist";
+import { load, store, type Translation, type Work, type Block, seal } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
@@ -26,7 +26,7 @@ const TOOLS: [Tool, string, string][] = [
   ["step", "n", "Pasos numerados"],
   ["pixelate", "p", "Pixelar (se puede llegar a reconstruir)"],
   ["blur", "b", "Desenfocar (se puede llegar a reconstruir)"],
-  ["redact", "k", "Bloque sólido: la opción segura para secretos"],
+  ["redact", "k", "Bloque sólido: la opción segura; al cerrar la captura queda grabado"],
   ["erase", "m", "Borrador mágico: pinta lo que quieras quitar"],
   ["eyedropper", "i", "Cuentagotas"],
   ["crop", "c", "Recortar (Enter aplica)"],
@@ -43,8 +43,6 @@ const FREEHAND = new Set<Tool>(["pen", "erase"]);
 
 /** Volver a una captura no pierde lo hecho mientras la app siga abierta. */
 const saved = new Map<number, { history: History; translations: Translation[] }>();
-const censorKey = (items: Item[]) =>
-  JSON.stringify(items.filter(hides).map((i) => [i.points, i.width]));
 
 /** Lo que se está haciendo con el ratón, aún fuera del historial. */
 type Gesture =
@@ -148,7 +146,15 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     const timer = setTimeout(run, 300);
     return () => clearTimeout(timer);
   }, [history.doc]);
-  useEffect(() => () => pending.current?.(), []);
+  // Al cerrar la captura se escribe lo pendiente y se graba lo tapado.
+  const covered = useRef(false);
+  covered.current = !capture.temporary && history.doc.items.some((item) => item.kind === "redact");
+  useEffect(() => () => {
+    pending.current?.();
+    if (!covered.current) return;
+    saved.delete(capture.id); // la próxima vez se lee la imagen ya grabada
+    void seal(capture.id).catch((error) => console.error(`No se grabó lo tapado: ${error}`));
+  }, []);
 
   useEffect(() => {
     void invoke<ArrayBuffer>("last_image", { id: capture.id })

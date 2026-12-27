@@ -1,5 +1,6 @@
 //! Las últimas capturas en disco: `<id>.png` y su miniatura `<id>.mini.png`.
-//! Lo anotado va aparte, sin tocar la original: `<id>.json` y `<id>.trad.png`.
+//! Lo anotado va aparte: `<id>.json` y `<id>.trad.png`. Solo lo tapado con un
+//! bloque acaba grabado en la imagen (ver `seal`).
 //! El `id` son los milisegundos en que se guardó, así que ordena y fecha.
 
 use std::fs;
@@ -7,8 +8,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::frame::Frame;
+use crate::selection::Rect;
 
 const THUMB: i32 = 360;
 
@@ -135,6 +138,89 @@ pub fn save_translation(folder: &Path, id: u64, png: &[u8]) -> Result<(), String
     replace(folder, id, TRANSLATION, png)
 }
 
+/// La zona de un bloque, ampliada a píxeles enteros como al dibujarlo.
+fn covered(item: &Value) -> Option<Rect> {
+    let point = |i: usize, axis: usize| item["points"][i][axis].as_f64();
+    let (ax, ay, bx, by) = (point(0, 0)?, point(0, 1)?, point(1, 0)?, point(1, 1)?);
+    let x = ax.min(bx).floor() as i32;
+    let y = ay.min(by).floor() as i32;
+    Some(Rect {
+        x,
+        y,
+        width: ax.max(bx).ceil() as i32 - x,
+        height: ay.max(by).ceil() as i32 - y,
+    })
+}
+
+fn black_out(png: &[u8], areas: &[Rect]) -> Result<Frame, String> {
+    let mut frame = Frame::from_png(png).ok_or("La imagen guardada está dañada")?;
+    for area in areas {
+        frame.black_out(*area);
+    }
+    Ok(frame)
+}
+
+/// Graba en la imagen lo tapado con bloques y lo quita de las anotaciones: desde
+/// entonces no se puede destapar. `false` si no había nada que grabar.
+pub fn seal(folder: &Path, id: u64) -> Result<bool, String> {
+    let Some(text) = edits(folder, id) else {
+        return Ok(false);
+    };
+    let mut stored: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    // Lo anotado antes de que existiera esto no lleva la marca: no se toca.
+    if stored["seal"] != true {
+        return Ok(false);
+    }
+    let Some(items) = stored["doc"]["items"].as_array_mut() else {
+        return Ok(false);
+    };
+    let areas: Vec<Rect> = items
+        .iter()
+        .filter(|item| item["kind"] == "redact")
+        .filter_map(covered)
+        .collect();
+    if areas.is_empty() {
+        return Ok(false);
+    }
+    items.retain(|item| item["kind"] != "redact");
+    let empty = items.is_empty();
+
+    let png = read(folder, id, false).ok_or("Falta la imagen")?;
+    let frame = black_out(&png, &areas)?;
+    replace(folder, id, THUMBNAIL, &frame.thumbnail(THUMB).png()?)?;
+    replace(folder, id, IMAGE, &frame.png()?)?;
+
+    // La traducción solo se conserva si se hizo con lo mismo ya tapado: si no,
+    // enseñaría el dato. También se borra la que quedó sin estar a la vista.
+    match translation(folder, id) {
+        Some(png) if stored["translation"]["clean"] == true => {
+            replace(folder, id, TRANSLATION, &black_out(&png, &areas)?.png()?)?;
+            stored["translation"]["censors"] = stored["translation"]["after"].clone();
+        }
+        _ => {
+            delete(file(folder, id, TRANSLATION))?;
+            stored["translation"] = Value::Null;
+            stored["doc"]["translation"] = Value::Null;
+        }
+    }
+    let nothing = empty && stored["doc"]["crop"].is_null() && stored["translation"].is_null();
+    save_edits(
+        folder,
+        id,
+        (!nothing).then(|| stored.to_string()).as_deref(),
+    )?;
+    Ok(true)
+}
+
+/// Por si la app se cerró con una captura abierta en el editor.
+pub fn seal_all(folder: &Path) {
+    for id in ids(folder) {
+        if let Err(error) = seal(folder, id) {
+            eprintln!("No se pudo grabar lo tapado de {id}: {error}");
+        }
+    }
+}
+
 pub fn remove(folder: &Path, id: u64) -> Result<(), String> {
     // La imagen al final: si algo falla, la captura sigue a la vista.
     [EDITS, TRANSLATION, THUMBNAIL, IMAGE]
@@ -224,6 +310,48 @@ mod tests {
         save_edits(&folder.0, id, Some("dos")).unwrap();
         remove(&folder.0, id).unwrap();
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn graba_lo_tapado_y_no_deja_copias_sin_tapar() {
+        let folder = Folder::new("tapado");
+        let id = add(&folder.0, &frame(8, 4), 100).unwrap();
+        let pixel = |png: Vec<u8>, x: i32| Frame::from_png(&png).unwrap().color_at((x, 1)).unwrap();
+        let notes = |marked: bool, translation: &str, more: &str| {
+            format!(
+                r#"{{"seal":{marked},"translation":{translation},"doc":{{"crop":null,"translation":null,
+                "items":[{{"kind":"redact","points":[[2.4,0],[4,2]]}}{more}]}}}}"#
+            )
+        };
+
+        // Sin la marca (anotado antes) no se toca.
+        save_edits(&folder.0, id, Some(&notes(false, "null", ""))).unwrap();
+        assert!(!seal(&folder.0, id).unwrap());
+
+        // Con una traducción hecha antes de tapar, esta se descarta.
+        save_edits(&folder.0, id, Some(&notes(true, r#"{"clean":false}"#, ""))).unwrap();
+        save_translation(&folder.0, id, &frame(8, 4).png().unwrap()).unwrap();
+        assert!(seal(&folder.0, id).unwrap());
+        let image = read(&folder.0, id, false).unwrap();
+        assert_eq!(pixel(image.clone(), 2), "#111111");
+        assert_eq!(pixel(image, 5), "#c8c8c8");
+        assert_eq!(pixel(read(&folder.0, id, true).unwrap(), 3), "#111111");
+        assert!(translation(&folder.0, id).is_none() && edits(&folder.0, id).is_none());
+
+        // Hecha ya tapada, se conserva (tapada) junto con las demás anotaciones.
+        let clean = r#"{"clean":true,"censors":"a","after":"b"}"#;
+        save_edits(
+            &folder.0,
+            id,
+            Some(&notes(true, clean, r#",{"kind":"arrow"}"#)),
+        )
+        .unwrap();
+        save_translation(&folder.0, id, &frame(8, 4).png().unwrap()).unwrap();
+        seal_all(&folder.0);
+        assert_eq!(pixel(translation(&folder.0, id).unwrap(), 3), "#111111");
+        let left: Value = serde_json::from_str(&edits(&folder.0, id).unwrap()).unwrap();
+        assert_eq!(left["translation"]["censors"], "b");
+        assert_eq!(left["doc"]["items"].as_array().unwrap().len(), 1);
     }
 
     #[test]

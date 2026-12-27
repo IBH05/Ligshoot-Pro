@@ -63,8 +63,10 @@ Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, p
 (teclas `1` a `6`), cuatro colores y deshacer (`Ctrl+Z`). `Esc` deja la herramienta; otra
 vez, suelta la región y los dibujos. Copiar, guardar y fijar salen ya anotados. Lo tapado con
 el bloque se graba en la imagen del historial y no se puede destapar; las demás anotaciones
-quedan aparte, para cambiarlas en el editor. (El bloque puesto desde el editor sí conserva
-la original.)
+quedan aparte, para cambiarlas en el editor. Con el bloque del editor y
+con **Censurar** pasa lo mismo al cerrar la captura (volver o cerrar la ventana): mientras
+está abierta se puede deshacer; después ya no. Si la app se cierra antes, se graba al
+volver a abrirla. Pixelar, desenfocar y el borrador no se graban.
 
 ## Fijar, temporizador, Lens y enlaces
 

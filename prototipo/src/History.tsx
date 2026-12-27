@@ -5,7 +5,9 @@ import type { Entry } from "./types";
 const when = new Intl.DateTimeFormat("es", { dateStyle: "medium", timeStyle: "short" });
 
 /** Las capturas guardadas: abrir en el editor, borrar una o todas. */
-export function History({ entries, onOpen }: { entries: Entry[]; onOpen: (entry: Entry) => void }) {
+type Props = { entries: Entry[]; version: number; onOpen: (entry: Entry) => void };
+
+export function History({ entries, version, onOpen }: Props) {
   const [confirming, setConfirming] = useState(false);
   const remove = (id: number | null) => void invoke("history_delete", { id });
 
@@ -31,7 +33,7 @@ export function History({ entries, onOpen }: { entries: Entry[]; onOpen: (entry:
           return (
             <li key={entry.id}>
               <button className="thumb" onClick={() => onOpen(entry)} title="Abrir en el editor">
-                <img src={convertFileSrc(`mini/${entry.id}`, "shot")} alt={`Captura del ${date}`} loading="lazy" />
+                <img src={`${convertFileSrc(`mini/${entry.id}`, "shot")}?v=${version}`} alt={`Captura del ${date}`} loading="lazy" />
                 <span>{date}</span>
                 <small>
                   {entry.width} × {entry.height}

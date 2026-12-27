@@ -1,6 +1,6 @@
 /** Guardar y recuperar lo hecho sobre una captura del historial. */
 import { invoke } from "@tauri-apps/api/core";
-import type { Box, Doc } from "./model";
+import { censorKey, type Box, type Doc } from "./model";
 import type { Line } from "./textlayer";
 
 export interface Block extends Box {
@@ -22,16 +22,27 @@ export interface Work {
   translations: Translation[];
 }
 
-type Stored = { doc: Doc; translation: Omit<Translation, "image"> | null };
+type Stored = {
+  doc: Doc;
+  /** Lo tapado se graba en la imagen al cerrar (lo hace `history::seal`). */
+  seal?: boolean;
+  /** `clean`: se tradujo con lo mismo tapado; `after`: las censuras tras grabar. */
+  translation: (Omit<Translation, "image"> & { clean?: boolean; after?: string }) | null;
+};
 
 /** De las traducciones solo se guarda la que está a la vista. `null`: nada que guardar. */
 export function serialize({ doc, translations }: Work): string | null {
   const shown = doc.translation === null ? null : translations[doc.translation];
   if (!doc.items.length && !doc.crop && !shown) return null;
   const stored: Stored = {
+    seal: true,
     doc: { ...doc, translation: shown ? 0 : null },
     translation: shown
-      ? { lines: shown.lines, blocks: shown.blocks, target: shown.target, censors: shown.censors }
+      ? {
+          lines: shown.lines, blocks: shown.blocks, target: shown.target, censors: shown.censors,
+          clean: shown.censors === censorKey(doc.items),
+          after: censorKey(doc.items.filter((item) => item.kind !== "redact")),
+        }
       : null,
   };
   return JSON.stringify(stored);
@@ -71,6 +82,16 @@ export function store(id: number, work: Work): Promise<void> {
     }
     if (edits === null) written.delete(id); // se borra también la imagen
     await invoke("history_edits_save", { id, edits });
+  });
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+/** Graba lo tapado, después de las escrituras pendientes. */
+export function seal(id: number): Promise<void> {
+  const next = queue.then(async () => {
+    await invoke("history_seal", { id });
+    written.delete(id);
   });
   queue = next.catch(() => undefined);
   return next;

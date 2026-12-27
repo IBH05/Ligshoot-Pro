@@ -698,6 +698,15 @@ async fn history_edits_save(app: AppHandle, id: u64, edits: Option<String>) -> R
     Ok(())
 }
 
+/// Al cerrar una captura en el editor: lo tapado se graba en la imagen.
+#[tauri::command]
+async fn history_seal(app: AppHandle, id: u64) -> Result<(), String> {
+    if history::seal(&history_folder(&app)?, id)? {
+        let _ = app.emit("changed", ());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn history_image(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
     history::translation(&history_folder(&app)?, id)
@@ -977,6 +986,7 @@ fn main() {
             settings_pick_folder,
             history_edits,
             history_edits_save,
+            history_seal,
             history_image,
             history_image_save,
             export,
@@ -1010,6 +1020,9 @@ fn main() {
                 ));
             }
             extras::clean_lens(handle);
+            if let Ok(folder) = history_folder(handle) {
+                history::seal_all(&folder);
+            }
             island::listen(handle.clone());
             island::set_enabled(handle, with_island);
             if !std::env::args().any(|arg| arg == HIDDEN) {
@@ -1054,6 +1067,9 @@ fn main() {
                 let _ = window.hide();
                 if window.label() != "main" {
                     close(window.app_handle());
+                } else {
+                    // Se cierra también la captura que estuviera en el editor.
+                    let _ = window.app_handle().emit("main-hidden", ());
                 }
             }
         })

@@ -29,12 +29,16 @@ export function Home() {
   const [state, setState] = useState<State | null>(null);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [version, setVersion] = useState(0);
   const [configuring, setConfiguring] = useState(false);
 
   useEffect(() => {
     const refresh = () => void invoke<State>("state").then(setState);
     // El historial solo cambia cuando la app avisa: no hace falta releerlo cada vez.
-    const reload = () => void invoke<Entry[]>("history_list").then(setEntries);
+    const reload = () => void invoke<Entry[]>("history_list").then((list) => {
+      setEntries(list);
+      setVersion((v) => v + 1);
+    });
     refresh();
     reload();
     const unlisten = listen("changed", () => {
@@ -46,11 +50,14 @@ export function Home() {
       setEditing(null);
       setConfiguring(true);
     });
+    // Cerrar la ventana cierra también la captura que se estuviera editando.
+    const hidden = listen("main-hidden", () => setEditing(null));
     const timer = setInterval(refresh, 3000);
     return () => {
       clearInterval(timer);
       void unlisten.then((stop) => stop());
       void settings.then((stop) => stop());
+      void hidden.then((stop) => stop());
     };
   }, []);
 
@@ -105,7 +112,7 @@ export function Home() {
               </button>
             )}
           </div>
-          {saved && <img src={convertFileSrc(`full/${saved.id}`, "shot")} alt="Última captura" />}
+          {saved && <img src={`${convertFileSrc(`full/${saved.id}`, "shot")}?v=${version}`} alt="Última captura" />}
         </section>
       ) : entries.length > 0 ? null : (
         <section className="empty">
@@ -114,7 +121,7 @@ export function Home() {
           </p>
         </section>
       )}
-      {entries.length > 0 && <History entries={entries} onOpen={setEditing} />}
+      {entries.length > 0 && <History entries={entries} version={version} onOpen={setEditing} />}
     </main>
   );
 }
