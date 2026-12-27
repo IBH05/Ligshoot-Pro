@@ -1,4 +1,5 @@
 //! Las últimas capturas en disco: `<id>.png` y su miniatura `<id>.mini.png`.
+//! Lo anotado va aparte, sin tocar la original: `<id>.json` y `<id>.trad.png`.
 //! El `id` son los milisegundos en que se guardó, así que ordena y fecha.
 
 use std::fs;
@@ -18,10 +19,16 @@ pub struct Entry {
     pub id: u64,
     pub width: i32,
     pub height: i32,
+    pub edited: bool,
 }
 
-fn file(folder: &Path, id: u64, thumb: bool) -> std::path::PathBuf {
-    folder.join(format!("{id}{}.png", if thumb { ".mini" } else { "" }))
+const IMAGE: &str = "png";
+const THUMBNAIL: &str = "mini.png";
+const EDITS: &str = "json";
+const TRANSLATION: &str = "trad.png";
+
+fn file(folder: &Path, id: u64, kind: &str) -> std::path::PathBuf {
+    folder.join(format!("{id}.{kind}"))
 }
 
 /// Los identificadores guardados, del más reciente al más antiguo.
@@ -52,8 +59,13 @@ pub fn list(folder: &Path) -> Vec<Entry> {
     ids(folder)
         .into_iter()
         .filter_map(|id| {
-            let (width, height) = size(&file(folder, id, false))?;
-            Some(Entry { id, width, height })
+            let (width, height) = size(&file(folder, id, IMAGE))?;
+            Some(Entry {
+                id,
+                width,
+                height,
+                edited: file(folder, id, EDITS).is_file(),
+            })
         })
         .collect()
 }
@@ -66,8 +78,9 @@ pub fn add(folder: &Path, frame: &Frame) -> Result<u64, String> {
         .as_millis() as u64;
     // Nunca se repite ni retrocede, aunque el reloj lo haga.
     let id = ids(folder).first().map_or(now, |last| now.max(last + 1));
-    fs::write(file(folder, id, true), frame.thumbnail(THUMB).png()?).map_err(|e| e.to_string())?;
-    fs::write(file(folder, id, false), frame.png()?).map_err(|e| e.to_string())?;
+    fs::write(file(folder, id, THUMBNAIL), frame.thumbnail(THUMB).png()?)
+        .map_err(|e| e.to_string())?;
+    fs::write(file(folder, id, IMAGE), frame.png()?).map_err(|e| e.to_string())?;
     for old in ids(folder).into_iter().skip(LIMIT) {
         remove(folder, old)?;
     }
@@ -75,17 +88,54 @@ pub fn add(folder: &Path, frame: &Frame) -> Result<u64, String> {
 }
 
 pub fn read(folder: &Path, id: u64, thumb: bool) -> Option<Vec<u8>> {
-    fs::read(file(folder, id, thumb)).ok()
+    fs::read(file(folder, id, if thumb { THUMBNAIL } else { IMAGE })).ok()
+}
+
+/// Escribe en un archivo aparte y lo renombra: nunca queda a medias.
+fn replace(folder: &Path, id: u64, kind: &str, data: &[u8]) -> Result<(), String> {
+    if !file(folder, id, IMAGE).is_file() {
+        return Err("Esa captura ya no está en el historial".into());
+    }
+    let part = file(folder, id, &format!("{kind}.tmp"));
+    fs::write(&part, data)
+        .and_then(|()| fs::rename(&part, file(folder, id, kind)))
+        .map_err(|e| e.to_string())
+}
+
+fn delete(path: std::path::PathBuf) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+pub fn edits(folder: &Path, id: u64) -> Option<String> {
+    fs::read_to_string(file(folder, id, EDITS)).ok()
+}
+
+/// Sin `json` la captura vuelve a quedar sin anotaciones.
+pub fn save_edits(folder: &Path, id: u64, json: Option<&str>) -> Result<(), String> {
+    match json {
+        Some(json) => replace(folder, id, EDITS, json.as_bytes()),
+        None => [EDITS, TRANSLATION]
+            .into_iter()
+            .try_for_each(|kind| delete(file(folder, id, kind))),
+    }
+}
+
+pub fn translation(folder: &Path, id: u64) -> Option<Vec<u8>> {
+    fs::read(file(folder, id, TRANSLATION)).ok()
+}
+
+pub fn save_translation(folder: &Path, id: u64, png: &[u8]) -> Result<(), String> {
+    replace(folder, id, TRANSLATION, png)
 }
 
 pub fn remove(folder: &Path, id: u64) -> Result<(), String> {
-    for thumb in [false, true] {
-        match fs::remove_file(file(folder, id, thumb)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-            _ => {}
-        }
-    }
-    Ok(())
+    // La imagen al final: si algo falla, la captura sigue a la vista.
+    [EDITS, TRANSLATION, THUMBNAIL, IMAGE]
+        .into_iter()
+        .try_for_each(|kind| delete(file(folder, id, kind)))
 }
 
 pub fn clear(folder: &Path) -> Result<(), String> {
@@ -132,12 +182,14 @@ mod tests {
                 Entry {
                     id: second,
                     width: 500,
-                    height: 250
+                    height: 250,
+                    edited: false
                 },
                 Entry {
                     id: first,
                     width: 8,
-                    height: 4
+                    height: 4,
+                    edited: false
                 }
             ]
         );
@@ -148,6 +200,26 @@ mod tests {
         assert!(read(&folder.0, second, true).is_none());
         clear(&folder.0).unwrap();
         assert!(list(&folder.0).is_empty());
+    }
+
+    #[test]
+    fn edits_live_beside_the_capture_and_go_with_it() {
+        let folder = Folder::new("notas");
+        assert!(save_edits(&folder.0, 1, Some("{}")).is_err()); // no existe
+        let id = add(&folder.0, &frame(8, 4)).unwrap();
+        assert_eq!(edits(&folder.0, id), None);
+        save_edits(&folder.0, id, Some("uno")).unwrap();
+        save_edits(&folder.0, id, Some("año")).unwrap();
+        save_translation(&folder.0, id, b"png").unwrap();
+        assert_eq!(edits(&folder.0, id).as_deref(), Some("año"));
+        assert_eq!(translation(&folder.0, id).unwrap(), b"png");
+        assert!(list(&folder.0)[0].edited);
+        assert_eq!(list(&folder.0).len(), 1); // los añadidos no son capturas
+        save_edits(&folder.0, id, None).unwrap();
+        assert!(!list(&folder.0)[0].edited && translation(&folder.0, id).is_none());
+        save_edits(&folder.0, id, Some("dos")).unwrap();
+        remove(&folder.0, id).unwrap();
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import {
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
+import { load, store, type Translation, type Work } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range } from "./textlayer";
@@ -34,14 +35,6 @@ const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2"
 const OWN_COLORS: Partial<Record<Tool, string>> = { highlight: "#ffcc00", redact: "#111111" };
 const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
 
-interface Translation {
-  image: HTMLCanvasElement;
-  lines: Line[];
-  target: string;
-  /** Censuras que había al traducir. */
-  censors: string;
-}
-
 /** Volver a una captura no pierde lo hecho mientras la app siga abierta. */
 const saved = new Map<number, { history: History; translations: Translation[] }>();
 const isCensor = (item: Item) => item.kind === "redact" || item.kind === "pixelate";
@@ -54,10 +47,32 @@ type Gesture =
   | { type: "resize"; handle: number; item: Item; original: Item }
   | { type: "crop"; start: Point; handle: number | null; original: Box | null };
 
-export function Editor({ capture, onBack }: { capture: Entry; onBack: () => void }) {
+type Props = { capture: Entry; onBack: () => void };
+
+/** Antes de dejar tocar nada, recupera lo que ya se hizo sobre esta captura. */
+export function Editor(props: Props) {
+  const id = props.capture.id;
+  const [initial, setInitial] = useState<{ work: Work | null; problem: string } | null>(
+    () => (saved.has(id) ? { work: null, problem: "" } : null),
+  );
+  useEffect(() => {
+    if (initial) return;
+    load(id).then(
+      (work) => setInitial({ work, problem: "" }),
+      (error) => setInitial({ work: null, problem: `No se recuperaron las anotaciones: ${error}` }),
+    );
+  }, [id]);
+  return initial && <Workspace {...props} {...initial} />;
+}
+
+function Workspace({ capture, onBack, work, problem }: Props & { work: Work | null; problem: string }) {
   const [base, setBase] = useState<HTMLCanvasElement | null>(null);
-  const [history, setHistory] = useState(() => saved.get(capture.id)?.history ?? empty);
-  const [translations, setTranslations] = useState<Translation[]>(() => saved.get(capture.id)?.translations ?? []);
+  const [history, setHistory] = useState<History>(
+    () => saved.get(capture.id)?.history ?? (work ? { ...empty, doc: work.doc } : empty),
+  );
+  const [translations, setTranslations] = useState<Translation[]>(
+    () => saved.get(capture.id)?.translations ?? work?.translations ?? [],
+  );
   const [layer, setLayer] = useState<{ key: string; lines: Line[] } | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
@@ -89,7 +104,7 @@ export function Editor({ capture, onBack }: { capture: Entry; onBack: () => void
   const pan = useRef<Point | null>(null);
   const anchor = useRef<{ point: Point; x: number; y: number } | null>(null);
   const paper = useRef<HTMLDivElement>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(problem);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const nextId = useRef(Math.max(0, ...history.doc.items.map((i) => i.id)) + 1);
@@ -109,6 +124,23 @@ export function Editor({ capture, onBack }: { capture: Entry; onBack: () => void
     () => void saved.set(capture.id, { history, translations }),
     [capture.id, history, translations],
   );
+
+  // Cada cambio va a disco al poco de hacerlo, y lo pendiente al salir.
+  const onDisk = useRef(history.doc);
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (history.doc === onDisk.current) return;
+    const run = () => {
+      pending.current = null;
+      onDisk.current = history.doc;
+      store(capture.id, { doc: history.doc, translations }).catch((error) =>
+        setNotice(`No se guardaron las anotaciones: ${error}`));
+    };
+    pending.current = run;
+    const timer = setTimeout(run, 300);
+    return () => clearTimeout(timer);
+  }, [history.doc]);
+  useEffect(() => () => pending.current?.(), []);
 
   useEffect(() => {
     void invoke<ArrayBuffer>("last_image", { id: capture.id })

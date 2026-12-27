@@ -425,6 +425,42 @@ async fn history_delete(app: AppHandle, id: Option<u64>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn history_edits(app: AppHandle, id: u64) -> Result<Option<String>, String> {
+    Ok(history::edits(&history_folder(&app)?, id))
+}
+
+/// Guarda lo anotado sobre una captura; sin `edits`, lo quita.
+#[tauri::command]
+async fn history_edits_save(app: AppHandle, id: u64, edits: Option<String>) -> Result<(), String> {
+    history::save_edits(&history_folder(&app)?, id, edits.as_deref())?;
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+async fn history_image(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
+    history::translation(&history_folder(&app)?, id)
+        .map(tauri::ipc::Response::new)
+        .ok_or_else(|| "Falta la imagen traducida".into())
+}
+
+#[tauri::command]
+async fn history_image_save(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let id = request
+        .headers()
+        .get("id")
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .ok_or("Falta el identificador")?;
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("La imagen no llegó como datos binarios".into());
+    };
+    history::save_translation(&history_folder(&app)?, id, png)
+}
+
 /// Copia o guarda la imagen anotada. Los píxeles llegan sin codificar.
 #[tauri::command]
 async fn export(
@@ -542,6 +578,10 @@ fn main() {
             last_image,
             history_list,
             history_delete,
+            history_edits,
+            history_edits_save,
+            history_image,
+            history_image_save,
             export,
             text_engine
         ])

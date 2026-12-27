@@ -1,0 +1,81 @@
+/** Guardar y recuperar lo hecho sobre una captura del historial. */
+import { invoke } from "@tauri-apps/api/core";
+import type { Doc } from "./model";
+import type { Line } from "./textlayer";
+
+export interface Translation {
+  image: HTMLCanvasElement;
+  lines: Line[];
+  target: string;
+  /** Censuras que había al traducir. */
+  censors: string;
+}
+
+export interface Work {
+  doc: Doc;
+  translations: Translation[];
+}
+
+type Stored = { doc: Doc; translation: Omit<Translation, "image"> | null };
+
+/** De las traducciones solo se guarda la que está a la vista. `null`: nada que guardar. */
+export function serialize({ doc, translations }: Work): string | null {
+  const shown = doc.translation === null ? null : translations[doc.translation];
+  if (!doc.items.length && !doc.crop && !shown) return null;
+  const stored: Stored = {
+    doc: { ...doc, translation: shown ? 0 : null },
+    translation: shown ? { lines: shown.lines, target: shown.target, censors: shown.censors } : null,
+  };
+  return JSON.stringify(stored);
+}
+
+/** Lanza un error si el texto no es lo que escribió `serialize`. */
+export function parse(text: string): Stored {
+  const stored = JSON.parse(text) as Stored;
+  if (!Array.isArray(stored?.doc?.items)) throw new Error("Anotaciones ilegibles");
+  return stored;
+}
+
+async function toCanvas(png: ArrayBuffer) {
+  const bitmap = await createImageBitmap(new Blob([png], { type: "image/png" }));
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+  return canvas;
+}
+
+// Las escrituras van en fila: una antigua nunca pisa a una más nueva.
+let queue: Promise<unknown> = Promise.resolve();
+const written = new Map<number, HTMLCanvasElement>();
+
+export function store(id: number, work: Work): Promise<void> {
+  const next = queue.then(async () => {
+    const edits = serialize(work);
+    const image = work.doc.translation === null ? null : work.translations[work.doc.translation]?.image;
+    if (image && written.get(id) !== image) {
+      const blob = await new Promise<Blob | null>((done) => image.toBlob(done, "image/png"));
+      if (!blob) throw new Error("No se pudo codificar la traducción");
+      await invoke("history_image_save", new Uint8Array(await blob.arrayBuffer()), {
+        headers: { id: String(id) },
+      });
+      written.set(id, image);
+    }
+    if (edits === null) written.delete(id); // se borra también la imagen
+    await invoke("history_edits_save", { id, edits });
+  });
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+/** `null` si esa captura no tiene nada guardado. */
+export async function load(id: number): Promise<Work | null> {
+  await queue;
+  const text = await invoke<string | null>("history_edits", { id });
+  if (!text) return null;
+  const { doc, translation } = parse(text);
+  if (!translation) return { doc: { ...doc, translation: null }, translations: [] };
+  const image = await toCanvas(await invoke<ArrayBuffer>("history_image", { id }));
+  written.set(id, image);
+  return { doc: { ...doc, translation: 0 }, translations: [{ ...translation, image }] };
+}

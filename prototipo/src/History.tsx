@@ -35,6 +35,7 @@ export function History({ entries, onOpen }: { entries: Entry[]; onOpen: (entry:
                 <span>{date}</span>
                 <small>
                   {entry.width} × {entry.height}
+                  {entry.edited && " · editada"}
                 </small>
               </button>
               <button className="delete" onClick={() => remove(entry.id)} aria-label={`Borrar la captura del ${date}`}>

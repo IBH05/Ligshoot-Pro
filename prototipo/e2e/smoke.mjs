@@ -309,6 +309,9 @@ try {
   await until("la captura antigua en el editor", () =>
     old.evaluate((c) => c.width === 300 && c.getContext("2d").getImageData(5, 5, 1, 1).data[0] === 255));
   check(true, "una captura antigua se abre en el editor");
+  // En la primera captura se tapó el centro con un bloque antes de reiniciar.
+  check(await old.evaluate((c) => c.getContext("2d").getImageData(150, 100, 1, 1).data[0]) === 17,
+    "conserva sus anotaciones tras reiniciar");
   await main.getByRole("button", { name: /Volver/ }).click();
   await kept.first().hover();
   await kept.first().locator(".delete").click();

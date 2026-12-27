@@ -36,6 +36,8 @@ export interface Entry {
   id: number;
   width: number;
   height: number;
+  /** Tiene anotaciones guardadas. */
+  edited: boolean;
 }
 
 export interface State {
