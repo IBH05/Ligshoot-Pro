@@ -1,7 +1,7 @@
 /** Anotar sobre la selección, sin abrir el editor. Las posiciones son físicas, de escritorio. */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { empty, moved, type Item, type Kind } from "./editor/model";
+import { bounds, empty, moved, type Item, type Kind } from "./editor/model";
 import { serialize } from "./editor/persist";
 import { render } from "./editor/render";
 import type { Rect } from "./types";
@@ -40,9 +40,17 @@ export async function finish(rect: Rect, items: Item[], save: boolean, pin: bool
   base.getContext("2d")!.drawImage(image, 0, 0);
   render(context, base, local, { x: 0, y: 0, width: rect.width, height: rect.height });
   const drawn = context.getImageData(0, 0, rect.width, rect.height).data;
-  // El historial guarda la original y esto aparte: en el editor se sigue pudiendo cambiar.
-  const edits = serialize({ doc: { ...empty.doc, items: local }, translations: [] })!;
+  // Lo tapado con el bloque se graba en la imagen del historial; el resto se
+  // guarda aparte, para poder cambiarlo en el editor.
+  const hide = local.filter((item) => item.kind === "redact").map((item) => {
+    const box = bounds(item);
+    const x = Math.floor(box.x);
+    const y = Math.floor(box.y);
+    return [x, y, Math.ceil(box.x + box.width) - x, Math.ceil(box.y + box.height) - y].join(",");
+  }).join(";");
+  const rest = local.filter((item) => item.kind !== "redact");
+  const edits = serialize({ doc: { ...empty.doc, items: rest }, translations: [] }) ?? "";
   return invoke("accept_drawn", new Uint8Array(drawn.buffer), {
-    headers: { save: String(save), pin: String(pin), edits },
+    headers: { save: String(save), pin: String(pin), edits, hide },
   });
 }

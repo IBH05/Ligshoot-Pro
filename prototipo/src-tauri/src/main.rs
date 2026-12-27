@@ -504,6 +504,7 @@ async fn accept_drawn(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     let drawn = Drawn {
         rgba: rgba.clone(),
         edits: header("edits")?.to_owned(),
+        hide: rects(header("hide")?).ok_or("Zonas tapadas ilegibles")?,
     };
     deliver(
         app.clone(),
@@ -516,7 +517,27 @@ async fn accept_drawn(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
 
 struct Drawn {
     rgba: Vec<u8>,
+    /// Las anotaciones que se pueden seguir cambiando; vacío si no hay.
     edits: String,
+    /// Lo tapado, relativo a la región: se graba en lo que guarda el historial.
+    hide: Vec<Rect>,
+}
+
+/// `x,y,ancho,alto;…`
+fn rects(text: &str) -> Option<Vec<Rect>> {
+    text.split(';')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut numbers = part.split(',').map(|n| n.parse::<i32>().ok());
+            let mut next = || numbers.next().flatten();
+            Some(Rect {
+                x: next()?,
+                y: next()?,
+                width: next()?,
+                height: next()?,
+            })
+        })
+        .collect()
 }
 
 fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
@@ -553,15 +574,28 @@ fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
     } else {
         copy(&out).map(|()| None)
     };
+    // Lo tapado no puede quedar en el disco: se graba antes de guardar.
+    let mut kept = part.clone();
+    for area in drawn.iter().flat_map(|drawn| &drawn.hide) {
+        kept.black_out(Rect {
+            x: kept.rect.x + area.x,
+            y: kept.rect.y + area.y,
+            ..*area
+        });
+    }
+    let edits = drawn
+        .as_ref()
+        .map(|drawn| drawn.edits.as_str())
+        .filter(|edits| !edits.is_empty());
     let limit = config(&app).history_limit;
     let entry = match limit {
         0 => history::now(),
-        _ => history_folder(&app).and_then(|folder| history::add(&folder, &part, limit)),
+        _ => history_folder(&app).and_then(|folder| history::add(&folder, &kept, limit)),
     };
-    // El historial guarda la original y las anotaciones aparte, como el editor.
-    if let (Some(drawn), Ok(id), 1..) = (&drawn, &entry, limit) {
-        let written = history_folder(&app)
-            .and_then(|folder| history::save_edits(&folder, *id, Some(&drawn.edits)));
+    // Las demás anotaciones van aparte, como las del editor.
+    if let (Some(edits), Ok(id), 1..) = (edits, &entry, limit) {
+        let written =
+            history_folder(&app).and_then(|folder| history::save_edits(&folder, *id, Some(edits)));
         if let Err(error) = written {
             eprintln!("No se guardaron las anotaciones: {error}");
         }
@@ -580,7 +614,7 @@ fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
             entry: entry.as_ref().ok().copied(),
             temporary: limit == 0,
             pinned: pin,
-            annotated: drawn.is_some(),
+            annotated: edits.is_some(),
         });
         let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);

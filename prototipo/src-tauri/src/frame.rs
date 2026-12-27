@@ -46,6 +46,24 @@ impl Frame {
         Some(Frame { rect, bgra })
     }
 
+    /// Tapa `area` (en las coordenadas de `rect`) para siempre, con el color
+    /// del bloque de censura.
+    pub fn black_out(&mut self, area: Rect) {
+        let Some(area) = self.rect.intersect(area) else {
+            return;
+        };
+        let width = self.rect.width as usize;
+        for y in area.y..area.y + area.height {
+            let from = ((y - self.rect.y) as usize * width + (area.x - self.rect.x) as usize) * 4;
+            for pixel in self.bgra[from..from + area.width as usize * 4]
+                .as_chunks_mut::<4>()
+                .0
+            {
+                *pixel = [0x11, 0x11, 0x11, 0xff];
+            }
+        }
+    }
+
     /// El color `#rrggbb` de un punto del escritorio.
     pub fn color_at(&self, (x, y): (i32, i32)) -> Option<String> {
         if !self.rect.contains((x, y)) {
@@ -154,6 +172,20 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tapa_solo_la_zona_y_sin_salirse() {
+        let mut frame = sample();
+        let before = frame.bgra.clone();
+        frame.black_out(Rect {
+            x: 1,
+            y: 1,
+            width: 50,
+            height: 50,
+        });
+        assert_eq!(frame.color_at((1, 1)).as_deref(), Some("#111111"));
+        assert_eq!(frame.bgra[..20], before[..20]);
+    }
 
     /// 3×2 píxeles en (-1, 0); el primer byte de cada uno es su índice.
     fn sample() -> Frame {

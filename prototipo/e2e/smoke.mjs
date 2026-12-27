@@ -410,6 +410,10 @@ try {
   await until("la herramienta elegida", async () => (await overlay.locator(".tool.active").count()) === 1, 5000);
   system("drag", { X: RED.X + 50, Y: RED.Y + 50, X2: RED.X + 249, Y2: RED.Y + 149 });
   await overlay.locator(".drawn").waitFor({ timeout: 5000 });
+  press(50); // 2: un rectángulo, que sí se podrá cambiar después
+  await until("el rectángulo elegido", async () =>
+    (await overlay.getByRole("button", { name: "Rectángulo" }).getAttribute("aria-pressed")) === "true", 5000);
+  system("drag", { X: RED.X + 10, Y: RED.Y + 10, X2: RED.X + 40, Y2: RED.Y + 40 });
   desktop("11-anotando");
   had = await count();
   system("clear");
@@ -421,8 +425,16 @@ try {
     `copia ya anotada, sin abrir el editor (${marked.red} de 60000 píxeles rojos)`);
   const latest = (await state()).reports.at(-1);
   const kept2 = await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("history_list"));
-  check(latest.annotated && kept2.find((e) => e.id === latest.entry)?.edited,
-    "el historial conserva lo dibujado para seguir editándolo");
+  // La imagen guardada, sin las anotaciones encima: el centro y un rojo de fuera.
+  const inHistory = await main.evaluate(async (id) => {
+    const rgba = new Uint8Array(await window.__TAURI_INTERNALS__.invoke("last_image", { id }));
+    const at = (x, y) => [...rgba.slice((y * 300 + x) * 4, (y * 300 + x) * 4 + 3)].join();
+    return { middle: at(150, 100), corner: at(280, 180), edge: at(10, 25) };
+  }, latest.entry);
+  check(inHistory.middle === "17,17,17" && inHistory.corner === "255,0,0",
+    `el historial guarda lo tapado ya tapado (${inHistory.middle} en el centro)`);
+  check(inHistory.edge === "255,0,0" && latest.annotated && kept2.find((e) => e.id === latest.entry)?.edited,
+    "y el resto de anotaciones, aparte para seguir editándolas");
 
   // --- fijar encima -------------------------------------------------------
   const pinPage = () => until("la ventana fijada", async () => {

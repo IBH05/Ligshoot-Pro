@@ -61,9 +61,10 @@ suya, ciérrala primero.
 
 Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, pasos y bloque
 (teclas `1` a `6`), cuatro colores y deshacer (`Ctrl+Z`). `Esc` deja la herramienta; otra
-vez, suelta la región y los dibujos. Copiar, guardar y fijar salen ya anotados. En el
-historial quedan la original y las anotaciones aparte, para poder cambiarlas en el editor:
-el bloque no borra lo tapado de ese archivo.
+vez, suelta la región y los dibujos. Copiar, guardar y fijar salen ya anotados. Lo tapado con
+el bloque se graba en la imagen del historial y no se puede destapar; las demás anotaciones
+quedan aparte, para cambiarlas en el editor. (El bloque puesto desde el editor sí conserva
+la original.)
 
 ## Fijar, temporizador, Lens y enlaces
 
