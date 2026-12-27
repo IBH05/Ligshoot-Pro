@@ -10,8 +10,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 os.environ["PYTHONUTF8"] = "1"
 
-OCR = ["openvino", "openvino-sin-cache", "openvino-cache-8", "onnxruntime"]
-TRADUCTOR = ["normal", "sin-mkl", "con-mkl", "isa-avx", "int8_float32"]
+OCR = ["openvino", "openvino-sin-cache", "openvino-ajustado", "onnxruntime"]
+TRADUCTOR = ["normal", "sin-mkl", "con-mkl"]
 VARIABLES = {"sin-mkl": {"CT2_USE_MKL": "0"}, "con-mkl": {"CT2_USE_MKL": "1"},
              "isa-avx": {"CT2_FORCE_CPU_ISA": "AVX"}}
 
@@ -41,13 +41,15 @@ def ocr(name):
 
     if name.startswith("openvino-"):
         import openvino
-        capacity = 0 if name == "openvino-sin-cache" else 8
+        capacity = 0
+        extra = ({"INFERENCE_NUM_THREADS": "4", "NUM_STREAMS": "1"}
+                 if name == "openvino-ajustado" else {})
         real = openvino.Core.compile_model
 
         def compile_model(self, model, device_name=None, config=None):
             print(f"dato  (cache={capacity} aplicada)")
             return real(self, model, device_name,
-                        {**(config or {}), "CPU_RUNTIME_CACHE_CAPACITY": str(capacity)})
+                        {**(config or {}), "CPU_RUNTIME_CACHE_CAPACITY": str(capacity), **extra})
 
         openvino.Core.compile_model = compile_model
     ocr_engine._rapid = ocr_engine._build(name.split("-")[0])
