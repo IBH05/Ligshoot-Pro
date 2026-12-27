@@ -96,7 +96,9 @@ export function Home() {
             <b>
               {last.width} × {last.height} px
             </b>
-            <span>{last.error ?? (last.path ? `Guardada en ${last.path}` : last.pinned ? "Fijada en pantalla" : "Copiada al portapapeles")}</span>
+            <span>{last.error ?? (last.path ? `Guardada en ${last.path}` : last.pinned ? "Fijada en pantalla" : "Copiada al portapapeles")}
+              {last.annotated && !last.temporary && " · con anotaciones (se ven en Editar)"}
+            </span>
             {saved && (
               <button className="primary edit" onClick={() => setEditing(saved)}>
                 Editar

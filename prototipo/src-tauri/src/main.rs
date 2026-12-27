@@ -74,6 +74,7 @@ struct Report {
     /// No está en disco: el historial estaba desactivado.
     temporary: bool,
     pinned: bool,
+    annotated: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -261,6 +262,7 @@ fn fail(app: &AppHandle, message: &str) {
             entry: None,
             temporary: false,
             pinned: false,
+            annotated: false,
         });
     }
     show_main(app);
@@ -469,7 +471,55 @@ async fn pick_color(app: AppHandle) {
 
 #[tauri::command]
 async fn accept(app: AppHandle, save: bool, pin: Option<bool>) {
-    let pin = pin.unwrap_or(false);
+    deliver(app, save, pin.unwrap_or(false), None);
+}
+
+/// Los píxeles de la región elegida, para dibujar sobre ellos.
+#[tauri::command]
+async fn region_image(app: AppHandle) -> Result<tauri::ipc::Response, String> {
+    let shared = lock(&app);
+    let session = &shared.session;
+    session
+        .frame
+        .as_ref()
+        .zip(session.drag.rect)
+        .and_then(|(frame, rect)| frame.crop(rect))
+        .map(|part| tauri::ipc::Response::new(part.rgba()))
+        .ok_or_else(|| "No hay región elegida".into())
+}
+
+/// Como `accept`, con la región ya anotada y lo dibujado para el historial.
+#[tauri::command]
+async fn accept_drawn(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("Falta el dato {name}"))
+    };
+    let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
+        return Err("La imagen no llegó como datos binarios".into());
+    };
+    let drawn = Drawn {
+        rgba: rgba.clone(),
+        edits: header("edits")?.to_owned(),
+    };
+    deliver(
+        app.clone(),
+        header("save")? == "true",
+        header("pin")? == "true",
+        Some(drawn),
+    );
+    Ok(())
+}
+
+struct Drawn {
+    rgba: Vec<u8>,
+    edits: String,
+}
+
+fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
     let taken = {
         let shared = lock(&app);
         let session = &shared.session;
@@ -483,19 +533,39 @@ async fn accept(app: AppHandle, save: bool, pin: Option<bool>) {
     let Some((part, id, capture_ms, visible_ms)) = taken else {
         return;
     };
+    // Lo que sale: la región, o la región anotada.
+    let out = match &drawn {
+        Some(drawn) => {
+            Frame::from_rgba(part.rect.width, part.rect.height, &drawn.rgba).map(|mut f| {
+                f.rect = part.rect;
+                f
+            })
+        }
+        None => Some(part.clone()),
+    };
+    // Si la región cambió mientras se dibujaba, no se hace nada.
+    let Some(out) = out else { return };
     close(&app);
     let result = if pin {
-        extras::pin(&app, part.clone(), Some((part.rect.x, part.rect.y))).map(|()| None)
+        extras::pin(&app, out.clone(), Some((out.rect.x, out.rect.y))).map(|()| None)
     } else if save {
-        self::save(&part, &app).map(Some)
+        self::save(&out, &app).map(Some)
     } else {
-        copy(&part).map(|()| None)
+        copy(&out).map(|()| None)
     };
     let limit = config(&app).history_limit;
     let entry = match limit {
         0 => history::now(),
         _ => history_folder(&app).and_then(|folder| history::add(&folder, &part, limit)),
     };
+    // El historial guarda la original y las anotaciones aparte, como el editor.
+    if let (Some(drawn), Ok(id), 1..) = (&drawn, &entry, limit) {
+        let written = history_folder(&app)
+            .and_then(|folder| history::save_edits(&folder, *id, Some(&drawn.edits)));
+        if let Err(error) = written {
+            eprintln!("No se guardaron las anotaciones: {error}");
+        }
+    }
     let entry_error = entry.as_ref().err().map(|e| format!("Sin historial: {e}"));
     {
         let mut shared = lock(&app);
@@ -510,12 +580,14 @@ async fn accept(app: AppHandle, save: bool, pin: Option<bool>) {
             entry: entry.as_ref().ok().copied(),
             temporary: limit == 0,
             pinned: pin,
+            annotated: drawn.is_some(),
         });
         let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);
         shared.last_rect = Some(part.rect);
         shared.unsaved = match (limit, entry) {
-            (0, Ok(entry)) => Some((entry, part)),
+            // Sin historial no hay dónde anotar aparte: se conserva ya anotada.
+            (0, Ok(entry)) => Some((entry, out)),
             _ => None,
         };
     }
@@ -859,6 +931,8 @@ fn main() {
             arrow,
             pick_color,
             accept,
+            accept_drawn,
+            region_image,
             cancel,
             state,
             last_image,

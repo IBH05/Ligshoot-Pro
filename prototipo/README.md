@@ -57,6 +57,14 @@ abre la selección y su menú lleva a la ventana, a Ajustes o la oculta. Se apag
 enciende en Ajustes. Windows solo deja una isla abierta: si la app actual ya muestra la
 suya, ciérrala primero.
 
+## Anotar sin salir de la captura
+
+Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, pasos y bloque
+(teclas `1` a `6`), cuatro colores y deshacer (`Ctrl+Z`). `Esc` deja la herramienta; otra
+vez, suelta la región y los dibujos. Copiar, guardar y fijar salen ya anotados. En el
+historial quedan la original y las anotaciones aparte, para poder cambiarlas en el editor:
+el bloque no borra lo tapado de ese archivo.
+
 ## Fijar, temporizador, Lens y enlaces
 
 - **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las

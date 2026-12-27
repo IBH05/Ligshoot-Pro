@@ -401,6 +401,29 @@ try {
   await until("la copia repetida", async () => (await count()) === had + 1);
   target.kill();
 
+  // --- anotar sin salir de la captura --------------------------------------
+  target = await open(RED);
+  await select();
+  press(82); // R: la misma región de la ventana roja
+  await sizeIs("300 × 200");
+  press(54); // 6: bloque
+  await until("la herramienta elegida", async () => (await overlay.locator(".tool.active").count()) === 1, 5000);
+  system("drag", { X: RED.X + 50, Y: RED.Y + 50, X2: RED.X + 249, Y2: RED.Y + 149 });
+  await overlay.locator(".drawn").waitFor({ timeout: 5000 });
+  desktop("11-anotando");
+  had = await count();
+  system("clear");
+  press(13);
+  await until("la copia anotada", async () => (await count()) === had + 1);
+  target.kill();
+  const marked = JSON.parse(system("clipboard"));
+  check(marked.width === 300 && marked.red > 30000 && marked.red < 45000,
+    `copia ya anotada, sin abrir el editor (${marked.red} de 60000 píxeles rojos)`);
+  const latest = (await state()).reports.at(-1);
+  const kept2 = await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("history_list"));
+  check(latest.annotated && kept2.find((e) => e.id === latest.entry)?.edited,
+    "el historial conserva lo dibujado para seguir editándolo");
+
   // --- fijar encima -------------------------------------------------------
   const pinPage = () => until("la ventana fijada", async () => {
     for (const page of browser.contexts().flatMap((c) => c.pages())) {

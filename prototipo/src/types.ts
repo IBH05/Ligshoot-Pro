@@ -34,6 +34,7 @@ export interface Report {
   /** No está en disco: el historial estaba desactivado. */
   temporary: boolean;
   pinned: boolean;
+  annotated: boolean;
 }
 
 /** Una captura guardada; `id` son los milisegundos en que se hizo. */

@@ -92,3 +92,13 @@ button.danger { background: #b3362c; }
 /* Captura fijada y cuenta atrás: cada una es una ventana entera. */
 .pinned { position: fixed; inset: 0; width: 100%; height: 100%; cursor: move; outline: 1px solid var(--accent); outline-offset: -1px; }
 .timer { position: fixed; inset: 0; width: 100%; height: 100%; border: 2px solid var(--accent); border-radius: 0; background: var(--card); font-size: 56px; font-weight: 700; }
+
+/* Anotar sobre la selección. */
+.drawn { position: absolute; pointer-events: none; }
+.stage.keep { cursor: default; }
+.toolbar { align-items: center; }
+.toolbar .tool { padding: 7px; display: grid; place-items: center; }
+.toolbar .tool.active { background: var(--accent); color: #fff; }
+.toolbar .tool:disabled { opacity: 0.35; }
+.toolbar .tint { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid #ffffff40; flex: none; }
+.toolbar .tint.active { outline: 2px solid var(--text); outline-offset: 2px; }
