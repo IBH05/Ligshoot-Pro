@@ -67,6 +67,9 @@ export function Home() {
         </div>
         <span className="actions">
           <button onClick={() => setConfiguring(true)}>Ajustes</button>
+          <button onClick={() => void invoke("capture_later")} title="Da tiempo a abrir un menú antes de capturar">
+            En 5 s
+          </button>
           <button className="primary" onClick={() => void invoke("capture")}>
             Capturar <kbd>{state.hotkey}</kbd>
           </button>
@@ -87,7 +90,7 @@ export function Home() {
             <b>
               {last.width} × {last.height} px
             </b>
-            <span>{last.error ?? (last.path ? `Guardada en ${last.path}` : "Copiada al portapapeles")}</span>
+            <span>{last.error ?? (last.path ? `Guardada en ${last.path}` : last.pinned ? "Fijada en pantalla" : "Copiada al portapapeles")}</span>
             {saved && (
               <button className="primary edit" onClick={() => setEditing(saved)}>
                 Editar

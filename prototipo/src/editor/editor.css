@@ -10,6 +10,8 @@
 .editor .space { flex: 1; }
 .editor .group { display: flex; gap: 6px; margin-left: auto; }
 .editor select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.links { position: fixed; left: 104px; right: 12px; bottom: 56px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
+.links button { pointer-events: auto; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--card); border: 1px solid var(--accent); }
 .textline, .textpick { position: absolute; pointer-events: none; border-radius: 2px; }
 .textline { background: #5b8cff1f; }
 .textpick { background: #5b8cff6b; }

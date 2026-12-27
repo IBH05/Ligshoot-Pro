@@ -43,6 +43,18 @@ y se nota sobre fotos o tramas. Es un trazo más (se deshace y se borra con `V` 
 la original del historial no cambia. Pixelar y desenfocar se pueden llegar a
 reconstruir: para secretos, `K`.
 
+## Fijar, temporizador, Lens y enlaces
+
+- **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las
+  demás ventanas. Se arrastra, la rueda la escala, `Ctrl+C` la copia y `Esc` o doble clic
+  la cierran.
+- **En 5 s** (ventana principal o icono de la bandeja): cuenta atrás antes de capturar.
+  Un clic en el número o repetir el atajo la cancela.
+- **Lens**: abre tu navegador, que sube la imagen (con sus censuras) a Google. La página
+  temporal con la imagen se borra al usarlo otra vez o al reiniciar la app.
+- **Enlaces**: con `O`, las direcciones y correos leídos aparecen como botones. Solo se
+  abren `http`, `https` y `mailto`; mira la dirección antes, la escribió la imagen.
+
 ## Historial
 
 Las últimas capturas (100 salvo que lo cambies) quedan en la pantalla principal para volver a abrirlas, con

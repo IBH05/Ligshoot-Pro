@@ -11,7 +11,7 @@ import { render } from "./render";
 import { load, store, type Translation, type Work } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
-import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range } from "./textlayer";
+import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
 import "./editor.css";
 
 const TOOLS: [Tool, string, string][] = [
@@ -499,20 +499,52 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     pan.current = [event.clientX, event.clientY];
   }
 
-  async function deliver(save: boolean) {
-    if (!base) return;
-    if (busy) return setNotice("Espera a que termine"); // no sacar nada a medias
+  /** Lo que se ve, ya anotado; `null` si no se puede sacar todavía. */
+  function result() {
+    if (!base) return null;
+    if (busy) {
+      setNotice("Espera a que termine"); // no sacar nada a medias
+      return null;
+    }
     const output = document.createElement("canvas");
     output.width = view.width;
     output.height = view.height;
     const context = output.getContext("2d")!;
     render(context, shownBase!, history.doc.items, view);
+    return output;
+  }
+
+  async function deliver(save: boolean, pin = false) {
+    const output = result();
+    if (!output) return;
+    const context = output.getContext("2d")!;
     const pixels = context.getImageData(0, 0, output.width, output.height).data;
     try {
       const path = await invoke<string | null>("export", new Uint8Array(pixels.buffer), {
-        headers: { width: String(output.width), height: String(output.height), save: String(save) },
+        headers: { width: String(output.width), height: String(output.height), save: String(save), pin: String(pin) },
       });
-      setNotice(path ? `Guardada en ${path}` : "Copiada al portapapeles");
+      setNotice(path ? `Guardada en ${path}` : pin ? "Fijada en pantalla" : "Copiada al portapapeles");
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function lens() {
+    const output = result();
+    if (!output) return;
+    // Lens no necesita más: así la subida es rápida.
+    const shrink = Math.min(1, 1600 / Math.max(output.width, output.height));
+    const small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(output.width * shrink));
+    small.height = Math.max(1, Math.round(output.height * shrink));
+    const context = small.getContext("2d")!;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(output, 0, 0, small.width, small.height);
+    try {
+      const png = await new Promise<Blob | null>((done) => small.toBlob(done, "image/png"));
+      if (!png) throw "No se pudo preparar la imagen";
+      await invoke("lens", new Uint8Array(await png.arrayBuffer()));
+      setNotice("Abriendo Google Lens en el navegador…");
     } catch (error) {
       setNotice(String(error));
     }
@@ -638,7 +670,13 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         </select>
         </span>
         <span className="group">
-        <button onClick={() => void deliver(true)} title="Ctrl+S">Guardar</button>
+        <button onClick={() => void lens()} title="Buscar con Google Lens: la imagen se envía a Google">
+            Lens
+          </button>
+          <button onClick={() => void deliver(false, true)} title="Dejarla encima de las demás ventanas">
+            Fijar
+          </button>
+          <button onClick={() => void deliver(true)} title="Ctrl+S">Guardar</button>
         <button className="primary" onClick={() => void deliver(false)} title="Ctrl+C">Copiar</button>
         </span>
       </header>
@@ -738,6 +776,16 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
             setOffline(value);
           }}
         />
+      )}
+      {tool === "text-select" && links(lines).length > 0 && (
+        <div className="links" aria-label="Enlaces en la imagen">
+          {links(lines).slice(0, 4).map((link) => (
+            <button key={link.url} title={`Abrir ${link.url}`}
+              onClick={() => void invoke("open_link", { url: link.url }).catch((error) => setNotice(String(error)))}>
+              {link.text} ↗
+            </button>
+          ))}
+        </div>
       )}
       {(busy || notice) && <p className="toast" role="status">{busy || notice}</p>}
     </div>

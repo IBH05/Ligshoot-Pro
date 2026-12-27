@@ -2,6 +2,7 @@
 
 use crate::selection::Rect;
 
+#[derive(Clone)]
 pub struct Frame {
     /// Posición en el escritorio virtual y tamaño.
     pub rect: Rect,

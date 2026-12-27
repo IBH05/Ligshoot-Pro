@@ -1,6 +1,6 @@
 // Abre el ejecutable real en Windows y lo maneja con ratón y teclado del sistema.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -9,6 +9,9 @@ const exe = resolve("src-tauri/target/release/quicksnap-prototipo.exe");
 const script = resolve("e2e/windows.ps1");
 const out = resolve("e2e/out");
 mkdirSync(out, { recursive: true });
+// En la prueba no se abre el navegador: la app apunta aquí lo que abriría.
+const opened = join(out, "abiertos.txt");
+rmSync(opened, { force: true });
 
 const flags = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script];
 const system = (action, args = {}) =>
@@ -66,7 +69,7 @@ const errors = [];
 async function start(args = []) {
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
   // El motor de texto se cierra a los 20 s sin uso (5 min fuera de la prueba).
-  app = spawn(exe, args, { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20" } });
+  app = spawn(exe, args, { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20", QUICKSNAP_OPEN_LOG: opened } });
   browser = await until("conectar con WebView2", () => chromium.connectOverCDP("http://127.0.0.1:9222"), 40000);
   let seen = [];
   const pages = await until("las ventanas", async () => {
@@ -386,6 +389,76 @@ try {
   press(13);
   await until("la copia repetida", async () => (await count()) === had + 1);
   target.kill();
+
+  // --- fijar encima -------------------------------------------------------
+  const pinPage = () => until("la ventana fijada", async () => {
+    for (const page of browser.contexts().flatMap((c) => c.pages())) {
+      const label = await page.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label).catch(() => "");
+      if (label.startsWith("pin-") && !page.isClosed()) return page;
+    }
+    return null;
+  });
+  const pixel = () => system("pixel", { X: center.X, Y: center.Y });
+  target = await open(RED);
+  await select();
+  press(82); // R: la misma región de la ventana roja
+  await sizeIs("300 × 200");
+  had = await count();
+  press(70); // F
+  await until("la captura fijada", async () => (await count()) === had + 1);
+  target.kill();
+  const pinned = await pinPage();
+  await until("la imagen fijada en pantalla", async () => pixel() === "255,0,0");
+  check(true, "F deja la captura fijada en su sitio, sin la ventana original");
+  desktop("7-fijada");
+  await pinned.keyboard.press("Escape").catch(() => undefined);
+  await until("que la fijada se cierre", async () => pixel() !== "255,0,0", 5000);
+  check(true, "Esc cierra la captura fijada");
+
+  // --- temporizador --------------------------------------------------------
+  await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("capture_later"));
+  let begun = Date.now();
+  await until("la selección tras la cuenta atrás", shown, 20000);
+  const waited = Date.now() - begun;
+  check(waited > 4000, `el temporizador captura a los ${(waited / 1000).toFixed(1)} s`);
+  await sleep(600);
+  press(27);
+  await until("que se cierre", async () => !(await shown()), 5000);
+  await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("capture_later"));
+  await sleep(1500);
+  system("hotkey"); // el atajo, durante la cuenta
+  await sleep(5000);
+  check(!(await shown()), "repetir el atajo cancela la cuenta atrás");
+
+  // --- Lens y enlaces -------------------------------------------------------
+  const openedLines = () => {
+    try { return readFileSync(opened, "utf8").split(/\r?\n/).filter(Boolean); } catch { return []; }
+  };
+  target = await open(TEXT, "Visita www.ejemplo.com|o escribe a ana@ejemplo.com");
+  system("hotkey");
+  await until("la selección de los enlaces", shown);
+  await sleep(600);
+  had = await count();
+  system("drag", { X: TEXT.X, Y: TEXT.Y, X2: TEXT.X + TEXT.X2 - 1, Y2: TEXT.Y + TEXT.Y2 - 1 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("enter");
+  await until("la captura con enlaces", async () => (await count()) === had + 1);
+  target.kill();
+  await main.getByRole("button", { name: "Editar" }).click();
+  await main.locator(".paper canvas").waitFor();
+  await sleep(500);
+  await main.getByRole("button", { name: "Lens" }).click();
+  const page = await until("la página de Lens", async () => openedLines().find((l) => l.endsWith(".html")), 8000);
+  const html = readFileSync(page, "utf8");
+  check(html.includes("lens.google.com") && html.includes('atob("iVBOR'), "Lens prepara la página con la imagen");
+  await main.keyboard.press("o");
+  const link = main.locator(".links button").filter({ hasText: "www.ejemplo.com" });
+  await link.waitFor({ timeout: 90000 });
+  await link.click();
+  await until("el enlace abierto", async () => openedLines().includes("https://www.ejemplo.com"), 5000);
+  check(true, "abre el enlace leído en la imagen");
+  await main.screenshot({ path: join(out, "8-enlaces.png") });
+  await main.getByRole("button", { name: /Volver/ }).click();
 
   // --- ajustes -----------------------------------------------------------
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();

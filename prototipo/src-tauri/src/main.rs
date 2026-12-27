@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod extras;
 mod frame;
 mod history;
 mod platform;
@@ -71,6 +72,7 @@ struct Report {
     entry: Option<u64>,
     /// No está en disco: el historial estaba desactivado.
     temporary: bool,
+    pinned: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -129,8 +131,12 @@ fn config(app: &AppHandle) -> settings::Settings {
 }
 
 fn overlay(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
-    let label = format!("overlay-{index}");
-    if let Some(window) = app.get_webview_window(&label) {
+    window(app, &format!("overlay-{index}"), "Selección")
+}
+
+/// Una ventana sin marco, encima de todo y aún oculta; si ya existe, esa.
+fn window(app: &AppHandle, label: &str, title: &str) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(label) {
         return Ok(window);
     }
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::default());
@@ -145,7 +151,7 @@ fn overlay(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
         builder = builder.additional_browser_args(args);
     }
     builder
-        .title("Selección")
+        .title(title)
         .visible(false)
         .decorations(false)
         .shadow(false)
@@ -184,6 +190,9 @@ fn prepare(app: &AppHandle, monitors: &[Rect]) -> tauri::Result<()> {
 
 fn start_capture(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
+    if extras::cancel_timer(app) {
+        return Ok(()); // repetir el atajo cancela la cuenta atrás
+    }
     if lock(app).session.frame.is_some() {
         close(app); // repetir el atajo cancela
         return Ok(());
@@ -250,6 +259,7 @@ fn fail(app: &AppHandle, message: &str) {
             error: Some(message.to_owned()),
             entry: None,
             temporary: false,
+            pinned: false,
         });
     }
     show_main(app);
@@ -457,7 +467,8 @@ async fn pick_color(app: AppHandle) {
 }
 
 #[tauri::command]
-async fn accept(app: AppHandle, save: bool) {
+async fn accept(app: AppHandle, save: bool, pin: Option<bool>) {
+    let pin = pin.unwrap_or(false);
     let taken = {
         let shared = lock(&app);
         let session = &shared.session;
@@ -472,7 +483,9 @@ async fn accept(app: AppHandle, save: bool) {
         return;
     };
     close(&app);
-    let result = if save {
+    let result = if pin {
+        extras::pin(&app, part.clone(), Some((part.rect.x, part.rect.y))).map(|()| None)
+    } else if save {
         self::save(&part, &app).map(Some)
     } else {
         copy(&part).map(|()| None)
@@ -495,6 +508,7 @@ async fn accept(app: AppHandle, save: bool) {
             error: result.err().or(entry_error),
             entry: entry.as_ref().ok().copied(),
             temporary: limit == 0,
+            pinned: pin,
         });
         let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);
@@ -504,7 +518,11 @@ async fn accept(app: AppHandle, save: bool) {
             _ => None,
         };
     }
-    show_main(&app);
+    if pin {
+        let _ = app.emit("changed", ());
+    } else {
+        show_main(&app);
+    }
 }
 
 #[tauri::command]
@@ -615,7 +633,9 @@ async fn export(
         return Err("La imagen no llegó como datos binarios".into());
     };
     let frame = Frame::from_rgba(width, height, rgba).ok_or("La imagen está incompleta")?;
-    if header("save")? == "true" {
+    if header("pin").is_ok_and(|pin| pin == "true") {
+        extras::pin(&app, frame, None).map(|()| None)
+    } else if header("save")? == "true" {
         self::save(&frame, &app).map(Some)
     } else {
         copy(&frame).map(|()| None)
@@ -763,6 +783,10 @@ fn serve(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
     // convertFileSrc codifica la barra de la ruta.
     let path = path.trim_start_matches('/').replace("%2F", "/");
     let (first, second) = path.split_once('/')?;
+    if first == "pin" {
+        let bmp = extras::pinned_image(app, second.parse().ok()?)?;
+        return Some(("image/bmp", bmp));
+    }
     if first == "full" {
         let shared = lock(app);
         if let Some((entry, frame)) = &shared.unsaved {
@@ -808,6 +832,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Store::default())
         .manage(engine::Shared::default())
+        .manage(extras::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -838,7 +863,17 @@ fn main() {
             history_image,
             history_image_save,
             export,
-            text_engine
+            text_engine,
+            extras::pin_ready,
+            extras::pin_drag,
+            extras::pin_zoom,
+            extras::pin_copy,
+            extras::pin_close,
+            extras::capture_later,
+            extras::countdown_left,
+            extras::countdown_cancel,
+            extras::open_link,
+            extras::lens
         ])
         .setup(|app| {
             let handle = app.handle();
@@ -856,16 +891,19 @@ fn main() {
                     "El atajo {hotkey} está ocupado; cámbialo en Ajustes. ({error})"
                 ));
             }
+            extras::clean_lens(handle);
             if !std::env::args().any(|arg| arg == HIDDEN) {
                 show_main(handle);
             }
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
+            let later = MenuItem::with_id(app, "later", "Capturar en 5 s", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let mut tray = TrayIconBuilder::new()
                 .tooltip("QuickSnap (prototipo)")
-                .menu(&Menu::with_items(app, &[&open, &quit])?)
+                .menu(&Menu::with_items(app, &[&open, &later, &quit])?)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show_main(app),
+                    "later" => extras::start_timer(app),
                     "quit" => app.exit(0),
                     _ => {}
                 });
@@ -888,6 +926,10 @@ fn main() {
         .on_window_event(|window, event| {
             // Cerrar la ventana principal la deja en la bandeja.
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label().starts_with("pin-") {
+                    extras::unpin(window.app_handle(), window.label());
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.hide();
                 if window.label() != "main" {

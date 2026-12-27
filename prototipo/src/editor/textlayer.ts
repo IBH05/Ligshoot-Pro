@@ -61,3 +61,26 @@ export function rects(lines: Line[], range: Range | null): Box[] {
       x: line.xs[from], y: line.y, width: line.xs[to] - line.xs[from], height: line.height,
     }));
 }
+
+export interface Link {
+  /** Como se lee en la imagen. */
+  text: string;
+  url: string;
+}
+
+const LINK = /\b(?:https?:\/\/|www\.)[^\s<>"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi;
+
+/** Las direcciones y correos que hay en el texto, sin repetir. */
+export function links(lines: Line[]): Link[] {
+  const found = new Map<string, Link>();
+  for (const line of lines) {
+    for (const [match] of line.text.matchAll(LINK)) {
+      const text = match.replace(/[.,;:!?)\]}]+$/, "");
+      const url = /^https?:/i.test(text)
+        ? text.replace(/^https?/i, (scheme) => scheme.toLowerCase())
+        : /^www\./i.test(text) ? `https://${text}` : `mailto:${text}`;
+      found.set(url, { text, url });
+    }
+  }
+  return [...found.values()];
+}

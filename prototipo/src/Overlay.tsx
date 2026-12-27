@@ -49,6 +49,7 @@ export function Overlay({ index }: { index: number }) {
         if (letter === "a") void invoke("choose", { what: "all" });
         if (letter === "r") void invoke("choose", { what: "repeat" });
         if (letter === "c") void invoke("pick_color");
+        if (letter === "f" && pending.current) void invoke("accept", { save: false, pin: true });
       }
     };
     addEventListener("keydown", key);
@@ -196,7 +197,7 @@ export function Overlay({ index }: { index: number }) {
         <div
           className="toolbar"
           style={{
-            left: Math.max(8, Math.min(box.left + box.width - 280, innerWidth - 288)),
+            left: Math.max(8, Math.min(box.left + box.width - 360, innerWidth - 368)),
             top: box.top + box.height + 66 > innerHeight ? box.top + box.height - 58 : box.top + box.height + 10,
           }}
           onPointerDown={(event) => event.stopPropagation()}
@@ -206,6 +207,9 @@ export function Overlay({ index }: { index: number }) {
           </button>
           <button onClick={() => void invoke("accept", { save: true })}>
             Guardar <kbd>Ctrl S</kbd>
+          </button>
+          <button onClick={() => void invoke("accept", { save: false, pin: true })} title="Dejarla encima de las demás ventanas">
+            Fijar <kbd>F</kbd>
           </button>
           <button onClick={() => void invoke("cancel")} aria-label="Cancelar">
             ✕
