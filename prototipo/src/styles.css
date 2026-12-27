@@ -33,7 +33,7 @@ header p, .stat span, .caption span, .empty { color: var(--muted); font-size: 13
 .result { display: flex; flex-direction: column; gap: 12px; }
 .caption { display: flex; gap: 12px; align-items: baseline; overflow-wrap: anywhere; }
 .caption .edit { margin-left: auto; }
-.result img { max-width: 100%; max-height: 46vh; object-fit: contain; align-self: center; border-radius: 8px; }
+.result img { max-width: 100%; max-height: 28vh; object-fit: contain; align-self: center; border-radius: 8px; }
 .empty { flex: 1; display: grid; place-content: center; }
 
 body.overlay { background: #000; overflow: hidden; }
@@ -65,3 +65,15 @@ body.overlay { background: #000; overflow: hidden; }
   animation: pop 0.14s ease-out;
 }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+
+/* historial */
+.history { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.history ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.history li { position: relative; }
+.history .thumb { width: 100%; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; text-align: left; border: 1px solid var(--line); border-radius: 11px; }
+.history .thumb img { width: 100%; height: 104px; object-fit: contain; background: #0006; border-radius: 7px; }
+.history .thumb span { font-size: 12px; }
+.history .thumb small { color: var(--muted); font-size: 11px; }
+.history .delete { position: absolute; top: 10px; right: 10px; padding: 3px 8px; background: #101218e6; opacity: 0; }
+.history li:hover .delete, .history .delete:focus-visible { opacity: 1; }
+button.danger { background: #b3362c; }

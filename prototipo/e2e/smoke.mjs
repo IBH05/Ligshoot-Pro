@@ -60,9 +60,10 @@ async function open(area, text) {
   });
   return child;
 }
-try {
-  target = await open(RED);
+const errors = [];
 
+/** Abre la app y se conecta a sus ventanas. */
+async function start() {
   // Necesita la variante compilada con `--config e2e/tauri.e2e.json`.
   // El motor de texto se cierra a los 20 s sin uso (5 min fuera de la prueba).
   app = spawn(exe, [], { stdio: "ignore", env: { ...process.env, QUICKSNAP_ENGINE_IDLE_SECS: "20" } });
@@ -84,13 +85,16 @@ try {
     console.log(`dato  páginas vistas: ${seen.join(" | ") || "ninguna"}`);
     throw error;
   });
-  const { main } = pages;
-  const overlay = pages["overlay-0"];
-  const errors = [];
-  for (const page of [main, overlay]) {
+  for (const page of [pages.main, pages["overlay-0"]]) {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   }
+  return { main: pages.main, overlay: pages["overlay-0"] };
+}
+try {
+  target = await open(RED);
+
+  let { main, overlay } = await start();
   const state = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("state"));
   const shown = () => overlay.evaluate(() => {
     const image = document.querySelector(".shot");
@@ -277,6 +281,35 @@ try {
   await main.getByRole("button", { name: "Censurar" }).click();
   await main.getByRole("status").filter({ hasText: /censurad|detectaron/ }).waitFor({ timeout: 90000 });
   check(engine(), "vuelve a abrirse al pedirle algo");
+
+  // --- historial: sigue ahí al reiniciar ---------------------------------
+  const before = (await state()).reports.length;
+  await main.getByRole("button", { name: /Volver/ }).click();
+  const thumbs = main.locator(".history li");
+  await until("el historial completo", async () => (await thumbs.count()) === before);
+  await browser.close().catch(() => undefined);
+  app.kill();
+  await sleep(4000);
+  ({ main, overlay } = await start());
+  const kept = main.locator(".history li");
+  await kept.first().waitFor({ timeout: 20000 });
+  check((await kept.count()) === before, `tras reiniciar quedan ${await kept.count()} de ${before} capturas`);
+  await until("las miniaturas", () => main.evaluate(() =>
+    [...document.querySelectorAll(".history img")].every((i) => i.complete && i.naturalWidth > 0)));
+  check(true, "las miniaturas se ven");
+  await main.screenshot({ path: join(out, "7-historial.png") });
+  // La más antigua es la ventana roja de la primera captura.
+  await kept.last().locator(".thumb").click();
+  const old = main.locator(".paper canvas");
+  await old.waitFor();
+  await until("la captura antigua en el editor", () =>
+    old.evaluate((c) => c.width === 300 && c.getContext("2d").getImageData(5, 5, 1, 1).data[0] === 255));
+  check(true, "una captura antigua se abre en el editor");
+  await main.getByRole("button", { name: /Volver/ }).click();
+  await kept.first().hover();
+  await kept.first().locator(".delete").click();
+  await until("que se borre", async () => (await kept.count()) === before - 1, 5000);
+  check(true, "se puede borrar una captura");
 
   check(errors.length === 0, `sin errores en las ventanas ${errors.join(" | ")}`);
 } catch (error) {

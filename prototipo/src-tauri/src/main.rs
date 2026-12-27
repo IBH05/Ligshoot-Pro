@@ -3,6 +3,7 @@
 
 mod engine;
 mod frame;
+mod history;
 mod platform;
 mod selection;
 
@@ -23,7 +24,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 const HOTKEY: &str = "Ctrl+Shift+X";
 /// Si en este tiempo no se ve el overlay, algo falló: no se deja la pantalla tomada.
 const WATCHDOG: Duration = Duration::from_secs(4);
-const HISTORY: usize = 50;
+const REPORTS: usize = 50;
 
 #[derive(Default)]
 struct Session {
@@ -39,7 +40,6 @@ struct Session {
 #[derive(Default)]
 struct Shared {
     session: Session,
-    last: Option<Frame>,
     reports: Vec<Report>,
     hotkey_error: Option<String>,
 }
@@ -56,6 +56,8 @@ struct Report {
     visible_ms: Option<u64>,
     path: Option<String>,
     error: Option<String>,
+    /// Su identificador en el historial.
+    entry: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -206,6 +208,7 @@ fn fail(app: &AppHandle, message: &str) {
             visible_ms: None,
             path: None,
             error: Some(message.to_owned()),
+            entry: None,
         });
     }
     show_main(app);
@@ -232,6 +235,11 @@ fn show_main(app: &AppHandle) {
         let _ = main.set_focus();
     }
     let _ = app.emit("changed", ());
+}
+
+fn history_folder(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    Ok(data.join("historial"))
 }
 
 fn save(frame: &Frame, app: &AppHandle) -> Result<String, String> {
@@ -354,6 +362,8 @@ async fn accept(app: AppHandle, save: bool) {
     } else {
         copy(&part).map(|()| None)
     };
+    let entry = history_folder(&app).and_then(|folder| history::add(&folder, &part));
+    let entry_error = entry.as_ref().err().map(|e| format!("Sin historial: {e}"));
     {
         let mut shared = lock(&app);
         shared.reports.push(Report {
@@ -363,11 +373,11 @@ async fn accept(app: AppHandle, save: bool) {
             capture_ms,
             visible_ms,
             path: result.as_ref().ok().cloned().flatten(),
-            error: result.err(),
+            error: result.err().or(entry_error),
+            entry: entry.ok(),
         });
-        let excess = shared.reports.len().saturating_sub(HISTORY);
+        let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);
-        shared.last = Some(part);
     }
     show_main(&app);
 }
@@ -389,15 +399,30 @@ async fn state(app: AppHandle) -> State {
     }
 }
 
-/// Los píxeles RGBA de la última captura, para el editor.
+/// Los píxeles RGBA de una captura del historial, para el editor.
 #[tauri::command]
-async fn last_image(app: AppHandle, id: u32) -> Result<tauri::ipc::Response, String> {
-    let shared = lock(&app);
-    let latest = shared.reports.last().is_some_and(|report| report.id == id);
-    match &shared.last {
-        Some(frame) if latest => Ok(tauri::ipc::Response::new(frame.rgba())),
-        _ => Err("Esa captura ya no está en memoria: haz una nueva".into()),
-    }
+async fn last_image(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
+    history::read(&history_folder(&app)?, id, false)
+        .and_then(|png| Frame::from_png(&png))
+        .map(|frame| tauri::ipc::Response::new(frame.rgba()))
+        .ok_or_else(|| "Esa captura ya no está en el historial".into())
+}
+
+#[tauri::command]
+async fn history_list(app: AppHandle) -> Result<Vec<history::Entry>, String> {
+    Ok(history::list(&history_folder(&app)?))
+}
+
+/// Borra una captura del historial o, sin `id`, todas.
+#[tauri::command]
+async fn history_delete(app: AppHandle, id: Option<u64>) -> Result<(), String> {
+    let folder = history_folder(&app)?;
+    match id {
+        Some(id) => history::remove(&folder, id),
+        None => history::clear(&folder),
+    }?;
+    let _ = app.emit("changed", ());
+    Ok(())
 }
 
 /// Copia o guarda la imagen anotada. Los píxeles llegan sin codificar.
@@ -456,21 +481,25 @@ async fn text_engine(
     .map_err(|e| e.to_string())?
 }
 
-/// `shot://<id>/<monitor>` es el fondo del overlay; `shot://last/<id>`, el resultado.
-fn serve(app: &AppHandle, path: &str) -> Option<Vec<u8>> {
+/// `shot://<id>/<monitor>` es el fondo del overlay; `shot://full/<id>` y
+/// `shot://mini/<id>`, el historial.
+fn serve(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
     // convertFileSrc codifica la barra de la ruta.
     let path = path.trim_start_matches('/').replace("%2F", "/");
     let (first, second) = path.split_once('/')?;
-    let shared = lock(app);
-    if first == "last" {
-        return shared.last.as_ref().map(Frame::bmp);
+    if matches!(first, "full" | "mini") {
+        let folder = history_folder(app).ok()?;
+        let png = history::read(&folder, second.parse().ok()?, first == "mini")?;
+        return Some(("image/png", png));
     }
+    let shared = lock(app);
     let session = &shared.session;
     if first.parse() != Ok(session.id) {
         return None;
     }
     let monitor = *session.monitors.get(second.parse::<usize>().ok()?)?;
-    Some(session.frame.as_ref()?.crop(monitor)?.bmp())
+    let bmp = session.frame.as_ref()?.crop(monitor)?.bmp();
+    Some(("image/bmp", bmp))
 }
 
 fn main() {
@@ -497,7 +526,7 @@ fn main() {
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
-                Some(bmp) => response.header("Content-Type", "image/bmp").body(bmp),
+                Some((mime, body)) => response.header("Content-Type", mime).body(body),
                 None => response.status(404).body(Vec::new()),
             }
             .expect("respuesta válida")
@@ -511,6 +540,8 @@ fn main() {
             cancel,
             state,
             last_image,
+            history_list,
+            history_delete,
             export,
             text_engine
         ])

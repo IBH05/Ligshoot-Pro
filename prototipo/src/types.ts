@@ -27,6 +27,15 @@ export interface Report {
   visibleMs: number | null;
   path: string | null;
   error: string | null;
+  /** Su identificador en el historial. */
+  entry: number | null;
+}
+
+/** Una captura guardada; `id` son los milisegundos en que se hizo. */
+export interface Entry {
+  id: number;
+  width: number;
+  height: number;
 }
 
 export interface State {

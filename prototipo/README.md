@@ -10,6 +10,14 @@ resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
 objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
 con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
 
+## Historial
+
+Las 100 últimas capturas quedan en la pantalla principal para volver a abrirlas. Se
+guardan en `%LOCALAPPDATA%\com.quicksnap.prototipo\historial`, en esta máquina y **sin
+censurar**: lo que taparas en el editor sigue visible en la copia del historial. Bórrala
+(✕ al pasar el ratón, o **Borrar todo**) si contiene algo delicado. Las anotaciones se
+conservan mientras la app siga abierta, no al reiniciarla.
+
 ## Texto y traducción
 
 `O` lee el texto de la imagen para seleccionarlo encima (`Ctrl+A`, `Ctrl+C`); **Traducir**

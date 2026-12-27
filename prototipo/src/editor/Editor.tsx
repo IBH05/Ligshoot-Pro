@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Report } from "../types";
+import type { Entry } from "../types";
 import { Icon } from "./icons";
 import {
   bounds, boxHandles, clampZoom, commit, empty, handles, hit, moved, nextStep, redo, resize,
@@ -54,7 +54,7 @@ type Gesture =
   | { type: "resize"; handle: number; item: Item; original: Item }
   | { type: "crop"; start: Point; handle: number | null; original: Box | null };
 
-export function Editor({ capture, onBack }: { capture: Report; onBack: () => void }) {
+export function Editor({ capture, onBack }: { capture: Entry; onBack: () => void }) {
   const [base, setBase] = useState<HTMLCanvasElement | null>(null);
   const [history, setHistory] = useState(() => saved.get(capture.id)?.history ?? empty);
   const [translations, setTranslations] = useState<Translation[]>(() => saved.get(capture.id)?.translations ?? []);

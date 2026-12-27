@@ -73,12 +73,62 @@ impl Frame {
         out
     }
 
+    /// Lee un PNG RGBA de 8 bits, que es como se guardan aquí.
+    pub fn from_png(data: &[u8]) -> Option<Frame> {
+        let mut reader = png::Decoder::new(data).read_info().ok()?;
+        let mut rgba = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut rgba).ok()?;
+        if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+            return None;
+        }
+        rgba.truncate(info.buffer_size());
+        Frame::from_rgba(info.width as i32, info.height as i32, &rgba)
+    }
+
+    /// Copia reducida (promediando) para que no pase de `limit` de lado.
+    pub fn thumbnail(&self, limit: i32) -> Frame {
+        let (width, height) = (self.rect.width, self.rect.height);
+        let long = width.max(height).max(limit);
+        let small = |side: i32| (side * limit / long).max(1);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            width: small(width),
+            height: small(height),
+        };
+        let span = |i: i32, from: i32, to: i32| {
+            let start = (i as i64 * from as i64 / to as i64) as usize;
+            let end = ((i + 1) as i64 * from as i64 / to as i64) as usize;
+            start..end.max(start + 1)
+        };
+        let mut bgra = Vec::with_capacity((rect.width * rect.height * 4) as usize);
+        for y in 0..rect.height {
+            for x in 0..rect.width {
+                let (columns, rows) = (span(x, width, rect.width), span(y, height, rect.height));
+                let count = (columns.len() * rows.len()) as u32;
+                let mut sum = [0u32; 4];
+                for row in rows {
+                    let line = row * width as usize;
+                    for column in columns.clone() {
+                        let at = (line + column) * 4;
+                        for (total, value) in sum.iter_mut().zip(&self.bgra[at..at + 4]) {
+                            *total += u32::from(*value);
+                        }
+                    }
+                }
+                bgra.extend(sum.map(|total| (total / count) as u8));
+            }
+        }
+        Frame { rect, bgra }
+    }
+
     pub fn png(&self) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
         let mut encoder =
             png::Encoder::new(&mut out, self.rect.width as u32, self.rect.height as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
         writer
             .write_image_data(&self.rgba())
@@ -111,6 +161,16 @@ mod tests {
         assert_eq!(Frame::from_rgba(2, 1, &rgba).unwrap().rgba(), rgba);
         assert!(Frame::from_rgba(2, 2, &rgba).is_none());
         assert!(Frame::from_rgba(-2, -1, &rgba).is_none());
+    }
+
+    #[test]
+    fn a_png_comes_back_and_thumbnails_average() {
+        let rgba = [0, 0, 0, 255, 100, 200, 50, 255];
+        let frame = Frame::from_rgba(2, 1, &rgba).unwrap();
+        assert_eq!(Frame::from_png(&frame.png().unwrap()).unwrap().rgba(), rgba);
+        assert!(Frame::from_png(b"nada").is_none());
+        assert_eq!(frame.thumbnail(1).rgba(), [50, 100, 25, 255]);
+        assert_eq!(frame.thumbnail(10).rgba(), rgba); // no amplía
     }
 
     #[test]
