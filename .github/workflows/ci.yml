@@ -89,20 +89,3 @@ jobs:
             prototipo/src-tauri/target/release/quicksnap-prototipo.exe
             prototipo/src-tauri/target/release/motor
           if-no-files-found: error
-
-  experimento:
-    name: Experimento ${{ matrix.copia }}
-    runs-on: windows-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        copia: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: python -m pip install -r requirements.txt
-      - run: python motor/experimento.py
