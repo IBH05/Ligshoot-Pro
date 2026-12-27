@@ -149,6 +149,20 @@ def join_rows(pieces, max_gap=None):
     return lines
 
 
+def _limit_openvino_memory():
+    """Sin caché de formas: cada tamaño de captura nuevo dejaba unos 50 MB.
+
+    En las mediciones pasó de 1,7 GB a 0,9 GB casi sin perder velocidad.
+    RapidOCR no deja configurarlo, así que se añade a lo que él prepara.
+    """
+    from rapidocr.inference_engine.openvino.device_config import CPUConfig
+    if not getattr(CPUConfig, "_quicksnap", False):
+        original = CPUConfig.get_config
+        CPUConfig.get_config = lambda self: {
+            **original(self), "CPU_RUNTIME_CACHE_CAPACITY": "0"}
+        CPUConfig._quicksnap = True
+
+
 def _build(backend):
     from rapidocr import (EngineType, LangRec, ModelType, OCRVersion, RapidOCR)
     params = {
@@ -164,6 +178,7 @@ def _build(backend):
             "Det.model_type": ModelType.MOBILE,
     }
     if backend == "openvino":       # 2-4 veces más rápido en CPU Intel y AMD
+        _limit_openvino_memory()
         for stage in ("Det", "Cls", "Rec"):
             params[f"{stage}.engine_type"] = EngineType.OPENVINO
     else:

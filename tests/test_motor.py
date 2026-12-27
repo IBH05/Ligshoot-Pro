@@ -49,6 +49,17 @@ class PrivacyTest(unittest.TestCase):
             import openvino_telemetry  # noqa: F401
 
 
+class MemoryTest(unittest.TestCase):
+    def test_openvino_keeps_no_shape_cache(self):
+        # Si RapidOCR cambia por dentro, esto avisa de que el ajuste se perdió.
+        from rapidocr.inference_engine.openvino import main
+
+        motor.ocr_engine._limit_openvino_memory()
+        motor.ocr_engine._limit_openvino_memory()      # repetir no lo apila
+        config = main.CPUConfig({}).get_config()
+        self.assertEqual(config["CPU_RUNTIME_CACHE_CAPACITY"], "0")
+
+
 class MotorTest(unittest.TestCase):
     def setUp(self):
         patch = mock.patch.object(motor.ocr_engine, "recognize", return_value=FOUND)
