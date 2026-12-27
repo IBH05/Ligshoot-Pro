@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Entry } from "../types";
 import { Icon } from "./icons";
 import {
-  bounds, boxHandles, clampZoom, commit, empty, handles, hit, moved, nextStep, redo, resize,
+  bounds, boxHandles, brushRadius, clampZoom, commit, empty, handles, hides, hit, moved, nextStep, redo, resize,
   resizeBox, snapCrop, textSize, undo,
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
@@ -17,6 +17,7 @@ import "./editor.css";
 const TOOLS: [Tool, string, string][] = [
   ["select", "v", "Seleccionar y mover"],
   ["arrow", "a", "Flecha"],
+  ["line", "l", "Línea"],
   ["rect", "r", "Rectángulo"],
   ["ellipse", "e", "Elipse"],
   ["pen", "d", "Lápiz"],
@@ -24,7 +25,10 @@ const TOOLS: [Tool, string, string][] = [
   ["text", "t", "Texto"],
   ["step", "n", "Pasos numerados"],
   ["pixelate", "p", "Pixelar (se puede llegar a reconstruir)"],
+  ["blur", "b", "Desenfocar (se puede llegar a reconstruir)"],
   ["redact", "k", "Bloque sólido: la opción segura para secretos"],
+  ["erase", "m", "Borrador mágico: pinta lo que quieras quitar"],
+  ["eyedropper", "i", "Cuentagotas"],
   ["crop", "c", "Recortar (Enter aplica)"],
   ["text-select", "o", "Seleccionar el texto de la imagen"],
 ];
@@ -34,11 +38,13 @@ const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2"
 /** Como en la app actual: estos no heredan el color de dibujo. */
 const OWN_COLORS: Partial<Record<Tool, string>> = { highlight: "#ffcc00", redact: "#111111" };
 const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
+/** Se dibujan juntando todos los puntos por donde pasa el ratón. */
+const FREEHAND = new Set<Tool>(["pen", "erase"]);
 
 /** Volver a una captura no pierde lo hecho mientras la app siga abierta. */
 const saved = new Map<number, { history: History; translations: Translation[] }>();
-const isCensor = (item: Item) => item.kind === "redact" || item.kind === "pixelate";
-const censorKey = (items: Item[]) => JSON.stringify(items.filter(isCensor).map((i) => i.points));
+const censorKey = (items: Item[]) =>
+  JSON.stringify(items.filter(hides).map((i) => [i.points, i.width]));
 
 /** Lo que se está haciendo con el ratón, aún fuera del historial. */
 type Gesture =
@@ -82,6 +88,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const selecting = useRef<[number, number] | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [tool, setTool] = useState<Tool>("arrow");
+  const beforeDropper = useRef<Tool>("arrow");
   const [drawing, setDrawing] = useState(COLORS[0]);
   const [own, setOwn] = useState(OWN_COLORS);
   const color = own[tool] ?? drawing;
@@ -204,7 +211,16 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   useLayoutEffect(() => {
     if (!base || !canvas.current) return;
     const context = canvas.current.getContext("2d")!;
-    render(context, shownBase!, items, view);
+    const stroke = gesture?.type === "draw" && gesture.item.kind === "erase" ? gesture.item : null;
+    render(context, shownBase!, stroke ? history.doc.items : items, view);
+    if (stroke) {
+      context.strokeStyle = "#5b8cff66";
+      context.lineWidth = brushRadius(stroke.width) * 2;
+      context.lineCap = context.lineJoin = "round";
+      context.beginPath();
+      stroke.points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+      context.stroke();
+    }
   });
 
   // -- texto ----------------------------------------------------------
@@ -219,7 +235,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     const output = document.createElement("canvas");
     output.width = image.width;
     output.height = image.height;
-    render(output.getContext("2d")!, image, history.doc.items.filter(isCensor), whole);
+    render(output.getContext("2d")!, image, history.doc.items.filter(hides), whole);
     return output;
   }
 
@@ -253,7 +269,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     if (!base || busy) return;
     if (history.doc.translation !== null) {
       show(null);
-      if (history.doc.items.some(isCensor)) setNotice("Texto original: revisa que las censuras sigan en su sitio");
+      if (history.doc.items.some(hides)) setNotice("Texto original: revisa que las censuras sigan en su sitio");
       return;
     }
     const known = translations.findIndex((t) => t.target === target && t.censors === censors);
@@ -330,8 +346,25 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       commit(h, { items: h.doc.items.map((i) => (i.id === selected ? { ...i, ...change } : i)) }, key));
   }
 
+  /** Toma el color que se ve y vuelve a la herramienta de antes. */
+  function pick([x, y]: Point) {
+    const inside = (v: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(v)));
+    const pixel = canvas.current!.getContext("2d")!
+      .getImageData(inside(x - view.x, view.width), inside(y - view.y, view.height), 1, 1).data;
+    const value = `#${[...pixel.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const back = beforeDropper.current;
+    if (back in own) setOwn({ ...own, [back]: value });
+    else setDrawing(value);
+    setTool(back);
+    void navigator.clipboard.writeText(value).then(
+      () => setNotice(`${value} copiado`),
+      () => setNotice(`Color ${value}`),
+    );
+  }
+
   function choose(next: Tool) {
     finishText();
+    if (next === "eyedropper" && tool !== "eyedropper") beforeDropper.current = tool;
     setTool(next);
     setCropping(null);
     if (next !== "select") setSelected(null);
@@ -363,6 +396,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     if (event.button !== 0 || !base) return;
     if (typing) return finishText();
     const point = position(event);
+    if (tool === "eyedropper") return pick(point);
     if (tool === "text-select") {
       const at = textAt(lines, point);
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -424,7 +458,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     const { start, item } = gesture;
     if (gesture.type === "move") {
       setGesture({ ...gesture, item: moved(gesture.original, point[0] - start[0], point[1] - start[1]) });
-    } else if (item.kind === "pen") {
+    } else if (FREEHAND.has(item.kind)) {
       setGesture({ ...gesture, item: { ...item, points: [...item.points, point] } });
     } else {
       setGesture({ ...gesture, item: { ...item, points: [start, point] } });
@@ -446,7 +480,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     const box = bounds(item);
     if (box.width + box.height < 4) return;
     add(item);
-    if (item.kind !== "pen") setSelected(item.id); // listo para ajustarlo
+    if (!FREEHAND.has(item.kind)) setSelected(item.id); // listo para ajustarlo
   }
 
   // Desplazar: botón central, o barra espaciadora y arrastrar.
@@ -561,7 +595,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         <button onClick={() => setHistory(undo)} disabled={!history.past.length} title="Ctrl+Z">Deshacer</button>
         <button onClick={() => setHistory(redo)} disabled={!history.future.length} title="Ctrl+Y">Rehacer</button>
         <span className="space" />
-        {COLORS.map((value) => (
+        {(COLORS.includes(color) ? COLORS : [...COLORS, color]).map((value) => (
           <button
             key={value}
             className={`swatch${(current?.color ?? color) === value ? " active" : ""}`}
@@ -647,7 +681,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
             lines.map((line, i) => <div key={i} className="textline" style={place(line)} />)}
           {tool === "text-select" &&
             rects(lines, range).map((box, i) => <div key={i} className="textpick" style={place(box)} />)}
-          {outline && current.kind !== "arrow" && <div className="outline" style={place(outline)} />}
+          {outline && current.kind !== "arrow" && current.kind !== "line" && <div className="outline" style={place(outline)} />}
           {tool === "crop" && cropping && <div className="cropbox" style={place(cropping)} />}
           {dots.map(([x, y], i) => (
             <i key={i} className="dot" style={{ left: (x - view.x) * scale, top: (y - view.y) * scale }} />

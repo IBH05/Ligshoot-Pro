@@ -1,4 +1,5 @@
-import { bounds, stepRadius, textSize, type Box, type Item } from "./model";
+import { inpaint, strokeMask } from "./inpaint";
+import { bounds, brushRadius, hides, stepRadius, textSize, type Box, type Item } from "./model";
 
 type Context = CanvasRenderingContext2D;
 
@@ -40,6 +41,56 @@ function pixelate(context: Context, base: CanvasImageSource, item: Item) {
   context.imageSmoothingEnabled = true;
 }
 
+/** Reduce mucho y vuelve a ampliar: solo quedan manchas de color. */
+function blur(context: Context, base: CanvasImageSource, item: Item) {
+  const box = bounds(item);
+  const x = Math.round(box.x);
+  const y = Math.round(box.y);
+  const width = Math.round(box.width);
+  const height = Math.round(box.height);
+  if (width < 1 || height < 1) return;
+  const factor = 6 + item.width * 2;
+  const small = document.createElement("canvas");
+  small.width = Math.max(1, Math.floor(width / factor));
+  small.height = Math.max(1, Math.floor(height / factor));
+  const reduced = small.getContext("2d")!;
+  reduced.imageSmoothingQuality = "high"; // promedia en vez de saltarse píxeles
+  reduced.drawImage(base, x, y, width, height, 0, 0, small.width, small.height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(small, x, y, width, height);
+}
+
+const erased = new WeakMap<HTMLCanvasElement, { key: string; image: HTMLCanvasElement }>();
+
+/** La base con los trazos del borrador ya rellenados; se rehace solo si cambian. */
+function withoutErased(base: HTMLCanvasElement, items: Item[]) {
+  const strokes = items.filter((i) => i.kind === "erase");
+  if (!strokes.length) return base;
+  const key = JSON.stringify(strokes.map((s) => [s.points, s.width]));
+  const known = erased.get(base);
+  if (known?.key === key) return known.image;
+  const image = document.createElement("canvas");
+  image.width = base.width;
+  image.height = base.height;
+  const context = image.getContext("2d", { willReadFrequently: true })!;
+  context.drawImage(base, 0, 0);
+  for (const stroke of strokes) {
+    const radius = brushRadius(stroke.width);
+    const box = bounds(stroke); // ya incluye el radio
+    const x = Math.max(0, Math.floor(box.x) - 4);
+    const y = Math.max(0, Math.floor(box.y) - 4);
+    const width = Math.min(base.width, Math.ceil(box.x + box.width) + 4) - x;
+    const height = Math.min(base.height, Math.ceil(box.y + box.height) + 4) - y;
+    if (width < 1 || height < 1) continue;
+    const pixels = context.getImageData(x, y, width, height);
+    const points = stroke.points.map(([px, py]) => [px - x, py - y] as [number, number]);
+    inpaint(pixels.data, width, height, strokeMask(width, height, points, radius));
+    context.putImageData(pixels, x, y);
+  }
+  erased.set(base, { key, image });
+  return image;
+}
+
 function draw(context: Context, base: CanvasImageSource, item: Item) {
   const box = bounds(item);
   context.strokeStyle = context.fillStyle = item.color;
@@ -48,6 +99,12 @@ function draw(context: Context, base: CanvasImageSource, item: Item) {
   switch (item.kind) {
     case "arrow":
       arrow(context, item);
+      break;
+    case "line":
+      context.beginPath();
+      context.moveTo(...item.points[0]);
+      context.lineTo(...item.points[1]);
+      context.stroke();
       break;
     case "rect":
       context.strokeRect(box.x, box.y, box.width, box.height);
@@ -81,6 +138,9 @@ function draw(context: Context, base: CanvasImageSource, item: Item) {
     case "pixelate":
       pixelate(context, base, item);
       break;
+    case "blur":
+      blur(context, base, item);
+      break;
     case "text": {
       const size = textSize(item.width);
       context.font = `600 ${size}px "Segoe UI", system-ui, sans-serif`;
@@ -109,11 +169,11 @@ function draw(context: Context, base: CanvasImageSource, item: Item) {
 
 /** La parte `view` de la imagen anotada; lo mismo que se ve es lo que se exporta. */
 export function render(context: Context, base: HTMLCanvasElement, items: Item[], view: Box) {
+  const clean = withoutErased(base, items);
   context.setTransform(1, 0, 0, 1, -view.x, -view.y);
   context.clearRect(view.x, view.y, view.width, view.height);
-  context.drawImage(base, 0, 0);
-  // Las censuras van al final: nada dibujado antes puede destaparlas.
-  const censors = (item: Item) => item.kind === "redact" || item.kind === "pixelate";
-  for (const item of items.filter(censors)) draw(context, base, item);
-  for (const item of items.filter((i) => !censors(i))) draw(context, base, item);
+  context.drawImage(clean, 0, 0);
+  // Las censuras van antes que el resto: nada dibujado antes puede destaparlas.
+  for (const item of items.filter(hides)) draw(context, clean, item);
+  for (const item of items.filter((i) => !hides(i))) draw(context, clean, item);
 }

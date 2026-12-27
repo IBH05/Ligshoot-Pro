@@ -1,9 +1,9 @@
 /** Anotaciones del editor, en píxeles de imagen. Sin nada de la pantalla. */
 
 export type Kind =
-  | "arrow" | "rect" | "ellipse" | "pen" | "highlight"
-  | "text" | "step" | "pixelate" | "redact";
-export type Tool = Kind | "select" | "crop" | "text-select";
+  | "arrow" | "line" | "rect" | "ellipse" | "pen" | "highlight"
+  | "text" | "step" | "pixelate" | "blur" | "redact" | "erase";
+export type Tool = Kind | "select" | "crop" | "text-select" | "eyedropper";
 export type Point = [number, number];
 
 export interface Item {
@@ -61,6 +61,13 @@ export function redo(history: History): History {
   return { past: [...history.past, history.doc], doc, future };
 }
 
+/** Lo que impide ver algo de la original: ni se lee ni se envía al motor. */
+export const hides = (item: Item) =>
+  item.kind === "redact" || item.kind === "pixelate" || item.kind === "blur" || item.kind === "erase";
+
+/** Radio del borrador mágico para un grosor dado. */
+export const brushRadius = (width: number) => width * 3;
+
 export const textSize = (width: number) => 12 + width * 3;
 export const stepRadius = (width: number) => 9 + width * 2;
 
@@ -80,9 +87,10 @@ export function bounds(item: Item): Box {
   }
   const xs = item.points.map((p) => p[0]);
   const ys = item.points.map((p) => p[1]);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  const margin = item.kind === "erase" ? brushRadius(item.width) : 0;
+  const x = Math.min(...xs) - margin;
+  const y = Math.min(...ys) - margin;
+  return { x, y, width: Math.max(...xs) + margin - x, height: Math.max(...ys) + margin - y };
 }
 
 function toSegment([px, py]: Point, [ax, ay]: Point, [bx, by]: Point) {
@@ -97,8 +105,8 @@ function toSegment([px, py]: Point, [ax, ay]: Point, [bx, by]: Point) {
 export function hit(items: Item[], point: Point, reach = 6): Item | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
-    if (item.kind === "arrow" || item.kind === "pen") {
-      const near = reach + item.width / 2;
+    if (["arrow", "line", "pen", "erase"].includes(item.kind)) {
+      const near = reach + (item.kind === "erase" ? brushRadius(item.width) : item.width / 2);
       const found = item.points.some(
         (p, j) => j > 0 && toSegment(point, item.points[j - 1], p) <= near,
       );
@@ -155,14 +163,14 @@ export function resizeBox(box: Box, handle: number, [px, py]: Point): Box {
 
 /** El texto y los pasos cambian de tamaño con el control de grosor, no con tiradores. */
 export function handles(item: Item): Point[] {
-  if (item.kind === "text" || item.kind === "step") return [];
-  if (item.kind === "arrow") return item.points;
+  if (item.kind === "text" || item.kind === "step" || item.kind === "erase") return [];
+  if (item.kind === "arrow" || item.kind === "line") return item.points;
   return boxHandles(bounds(item));
 }
 
 /** Siempre desde el objeto original: así un trazo no se aplasta al pasar por cero. */
 export function resize(item: Item, handle: number, point: Point): Item {
-  if (item.kind === "arrow") {
+  if (item.kind === "arrow" || item.kind === "line") {
     return { ...item, points: item.points.map((p, i) => (i === handle ? point : p)) };
   }
   const from = bounds(item);

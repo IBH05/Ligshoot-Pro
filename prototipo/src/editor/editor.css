@@ -1,6 +1,6 @@
 .editor {
   position: fixed; inset: 0; display: grid;
-  grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 58px 1fr;
+  grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 92px 1fr;
 }
 .editor header {
   grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px;
@@ -17,8 +17,8 @@
 .editor .swatch.active { outline: 2px solid var(--text); outline-offset: 2px; }
 .editor input[type="range"] { width: 90px; margin-left: 8px; accent-color: var(--accent); }
 .editor nav {
-  grid-area: rail; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 10px 0; border-right: 1px solid var(--line); background: var(--card); overflow-y: auto;
+  grid-area: rail; display: grid; grid-template-columns: repeat(2, 40px); justify-content: center;
+  align-content: start; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line); background: var(--card); overflow-y: auto;
 }
 .editor nav button { padding: 9px; color: var(--muted); }
 .editor nav button.active { background: var(--accent); color: #fff; }
@@ -52,7 +52,7 @@
 }
 .editor footer button { font-size: 12px; padding: 5px 9px; }
 .offline {
-  position: fixed; bottom: 48px; left: 70px; width: min(340px, calc(100vw - 90px));
+  position: fixed; bottom: 48px; left: 104px; width: min(340px, calc(100vw - 90px));
   display: flex; flex-direction: column; gap: 10px; padding: 14px; font-size: 13px;
   background: #171a22f7; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 50px #000a;
 }

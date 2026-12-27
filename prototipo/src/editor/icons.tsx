@@ -4,6 +4,10 @@ import type { Tool } from "./model";
 const shapes: Record<Tool, ReactNode> = {
   select: <path d="M5 3l13 8-6 1.5L9.5 19z" />,
   arrow: <path d="M5 19L19 5M9 5h10v10" />,
+  line: <path d="M5 19L19 5" />,
+  blur: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11zM9 14h6M10 17h4M10.500 11h3" />,
+  erase: <path d="M4 20L14 10l3 3L7 23M15 4v3M20 9h-3M19 4l-2 2M6 6h2M7 5v2" />,
+  eyedropper: <path d="M4 20v-3l9-9 3 3-9 9zM12 7l5 5M14 6l3-3a2 2 0 0 1 3 3l-3 3" />,
   rect: <rect x="4" y="6" width="16" height="12" rx="2" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
   pen: <path d="M4 20l1-5L16 4l4 4L9 19z" />,

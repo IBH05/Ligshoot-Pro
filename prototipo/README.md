@@ -32,6 +32,17 @@ desactivarlo) y abrir al iniciar Windows, en la bandeja. Se guardan en
 Windows, o ser una tecla F o Impr Pant. Con el historial desactivado la última captura
 se puede editar, pero vive solo en memoria.
 
+## Editor
+
+`V` mover · `A` flecha · `L` línea · `R` rectángulo · `E` elipse · `D` lápiz ·
+`H` resaltador · `T` texto · `N` pasos · `P` pixelar · `B` desenfocar · `K` bloque ·
+`M` borrador mágico · `I` cuentagotas · `C` recortar · `O` texto de la imagen.
+
+El borrador rellena a partir del entorno: queda limpio sobre fondos lisos o degradados,
+y se nota sobre fotos o tramas. Es un trazo más (se deshace y se borra con `V` y `Supr`);
+la original del historial no cambia. Pixelar y desenfocar se pueden llegar a
+reconstruir: para secretos, `K`.
+
 ## Historial
 
 Las últimas capturas (100 salvo que lo cambies) quedan en la pantalla principal para volver a abrirlas, con
