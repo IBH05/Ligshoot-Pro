@@ -11,7 +11,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 os.environ["PYTHONUTF8"] = "1"
 
 OCR = ["openvino", "openvino-sin-cache", "openvino-cache-8", "onnxruntime"]
-TRADUCTOR = ["normal", "sin-fast-mm", "1-hilo", "beam-1", "lotes-de-8"]
+TRADUCTOR = ["normal", "sin-mkl", "con-mkl", "isa-avx", "int8_float32"]
+VARIABLES = {"sin-mkl": {"CT2_USE_MKL": "0"}, "con-mkl": {"CT2_USE_MKL": "1"},
+             "isa-avx": {"CT2_FORCE_CPU_ISA": "AVX"}}
 
 
 def now():
@@ -42,9 +44,9 @@ def ocr(name):
         capacity = 0 if name == "openvino-sin-cache" else 8
         real = openvino.Core.compile_model
 
-        def compile_model(self, model, device=None, config=None):
+        def compile_model(self, model, device_name=None, config=None):
             print(f"dato  (cache={capacity} aplicada)")
-            return real(self, model, device,
+            return real(self, model, device_name,
                         {**(config or {}), "CPU_RUNTIME_CACHE_CAPACITY": str(capacity)})
 
         openvino.Core.compile_model = compile_model
@@ -54,7 +56,7 @@ def ocr(name):
         image = np.frombuffer(medir.picture(width, height), np.uint8)
         image = image.reshape(height, width, 4)[:, :, :3].copy()
         image[0, 0] = shade         # que no lo responda la caché de resultados
-        ocr_engine.recognize(image)
+        assert ocr_engine._rapid_lines(image), "no leyó nada"  # sin respaldo
 
     def run(label, sizes, shade):
         start = time.monotonic()
@@ -73,26 +75,22 @@ def ocr(name):
 def translator(name):
     from core import offline_translation
 
-    if name == "1-hilo":
-        import ctranslate2
+    import platform
+
+    import ctranslate2
+    if name == "int8_float32":
         real = ctranslate2.Translator
-        ctranslate2.Translator = lambda *a, **k: real(*a, **{**k, "intra_threads": 1})
+        ctranslate2.Translator = lambda *a, **k: real(*a, **{**k, "compute_type": name})
+    if name == "normal":
+        print(f"dato  CPU {platform.processor()} · ctranslate2 {ctranslate2.__version__} · "
+              f"{ctranslate2.get_supported_compute_types('cpu')}")
+        for file in offline_translation.folder("es").iterdir():
+            print(f"dato  {file.name}: {file.stat().st_size >> 20} MB")
     report("traductor", name, "antes de cargar")
     start = time.monotonic()
     offline_translation._load("es")
     report("traductor", name, "cargado", time.monotonic() - start)
-    loaded, source, output = offline_translation._loaded["es"]
-    real_batch = loaded.translate_batch
-
-    class Wrapped:
-        def translate_batch(self, batch, **options):
-            if name == "beam-1":
-                options["beam_size"] = 1
-            if name == "lotes-de-8":
-                options["max_batch_size"] = 8
-            return real_batch(batch, **options)
-
-    offline_translation._loaded["es"] = (Wrapped(), source, output)
+    print(f"dato  {name}: usa {offline_translation._loaded['es'][0].compute_type}")
     for count in (2, 40, 2):
         text = "\n".join(f"The weather is very nice today and the garden number {i} "
                          "looks beautiful." for i in range(count))
@@ -110,8 +108,9 @@ def main():
     for kind, names in (("ocr", OCR), ("traductor", TRADUCTOR)):
         for name in names:
             environment = dict(os.environ)
-            if name == "sin-fast-mm":
-                environment["MKL_DISABLE_FAST_MM"] = "1"
+            environment.update(VARIABLES.get(name, {}))
+            if name == "normal":
+                environment["CT2_VERBOSE"] = "1"
             subprocess.run([sys.executable, __file__, kind, name], env=environment,
                            check=False)
 
