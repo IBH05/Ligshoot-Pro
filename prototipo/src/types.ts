@@ -17,6 +17,8 @@ export interface Selection {
   dragging: boolean;
   /** Hay una región soltada, esperando que se acepte. */
   pending: boolean;
+  /** Lo que elegiría un clic, mientras no haya región. */
+  hover: Rect | null;
 }
 
 export interface Report {

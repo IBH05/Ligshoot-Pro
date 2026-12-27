@@ -32,6 +32,8 @@ struct Session {
     id: u32,
     frame: Option<Frame>,
     monitors: Vec<Rect>,
+    /// Las ventanas que había al capturar, de arriba abajo.
+    windows: Vec<Rect>,
     drag: Drag,
     started: Option<Instant>,
     capture_ms: u64,
@@ -45,6 +47,8 @@ struct Shared {
     hotkey_error: Option<String>,
     /// La última captura cuando el historial está desactivado: solo en memoria.
     unsaved: Option<(u64, Frame)>,
+    /// La última región capturada, para repetirla.
+    last_rect: Option<Rect>,
 }
 
 type Config = Mutex<settings::Settings>;
@@ -81,6 +85,24 @@ struct Selection {
     rect: Option<Rect>,
     dragging: bool,
     pending: bool,
+    /// Lo que elegiría un clic, mientras no haya región.
+    hover: Option<Rect>,
+}
+
+impl Selection {
+    fn of(session: &Session, cursor: (i32, i32)) -> Selection {
+        let drag = &session.drag;
+        Selection {
+            cursor,
+            rect: drag.rect,
+            dragging: drag.dragging,
+            pending: drag.rect.is_some() && !drag.dragging,
+            hover: match drag.rect {
+                Some(_) => None,
+                None => selection::hovered(&session.windows, &session.monitors, cursor),
+            },
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -177,6 +199,7 @@ fn start_capture(app: &AppHandle) -> Result<(), String> {
     let before = Instant::now();
     let frame = platform::grab(area)?;
     let capture_ms = before.elapsed().as_millis() as u64;
+    let windows = platform::windows();
     prepare(app, &monitors).map_err(|e| e.to_string())?;
 
     let id = {
@@ -186,6 +209,7 @@ fn start_capture(app: &AppHandle) -> Result<(), String> {
             id,
             frame: Some(frame),
             monitors: monitors.clone(),
+            windows,
             started: Some(started),
             capture_ms,
             ..Default::default()
@@ -349,17 +373,87 @@ fn pointer(app: AppHandle, phase: &str) {
         }
         match phase {
             "down" => session.drag.down(cursor),
-            "up" => session.drag.up(cursor, &session.monitors),
+            "up" => {
+                let clicked = selection::hovered(&session.windows, &session.monitors, cursor);
+                session.drag.up(cursor, clicked);
+            }
             _ => session.drag.moved(cursor),
         }
-        Selection {
-            cursor,
-            rect: session.drag.rect,
-            dragging: session.drag.dragging,
-            pending: session.drag.rect.is_some() && !session.drag.dragging,
-        }
+        Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
+}
+
+/// Elegir con el teclado: `monitor`, `all`, `repeat` o `none` (soltar la región).
+#[tauri::command]
+fn choose(app: AppHandle, what: &str) {
+    let cursor = platform::cursor();
+    let message = {
+        let mut shared = lock(&app);
+        let last = shared.last_rect;
+        let session = &mut shared.session;
+        let desktop = selection::union(&session.monitors);
+        let rect = match what {
+            "monitor" => session
+                .monitors
+                .iter()
+                .copied()
+                .find(|m| m.contains(cursor)),
+            "all" => desktop,
+            "repeat" => last.zip(desktop).and_then(|(r, d)| r.intersect(d)),
+            _ => None,
+        };
+        if session.frame.is_none() || (rect.is_none() && what != "none") {
+            return;
+        }
+        session.drag.select(rect);
+        Selection::of(session, cursor)
+    };
+    let _ = app.emit("selection", message);
+}
+
+/// Flechas: sobre una región la mueven o redimensionan; sin ella, mueven el ratón.
+#[tauri::command]
+fn arrow(app: AppHandle, dx: i32, dy: i32, resize: bool) {
+    let mut cursor = platform::cursor();
+    let message = {
+        let mut shared = lock(&app);
+        let session = &mut shared.session;
+        let Some(desktop) = selection::union(&session.monitors) else {
+            return;
+        };
+        if session.frame.is_none() || session.drag.dragging {
+            return;
+        }
+        match session.drag.rect {
+            Some(rect) => {
+                let next = selection::nudge(rect, (dx, dy), resize, desktop);
+                session.drag.select(Some(next));
+            }
+            None => {
+                cursor = (cursor.0 + dx, cursor.1 + dy);
+                platform::set_cursor(cursor);
+            }
+        }
+        Selection::of(session, cursor)
+    };
+    let _ = app.emit("selection", message);
+}
+
+/// Copia el color que hay bajo el cursor y cierra.
+#[tauri::command]
+async fn pick_color(app: AppHandle) {
+    let color = lock(&app)
+        .session
+        .frame
+        .as_ref()
+        .and_then(|frame| frame.color_at(platform::cursor()));
+    let Some(color) = color else { return };
+    close(&app);
+    let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(color));
+    if let Err(error) = copied {
+        fail(&app, &format!("No se pudo copiar el color: {error}"));
+    }
 }
 
 #[tauri::command]
@@ -404,6 +498,7 @@ async fn accept(app: AppHandle, save: bool) {
         });
         let excess = shared.reports.len().saturating_sub(REPORTS);
         shared.reports.drain(..excess);
+        shared.last_rect = Some(part.rect);
         shared.unsaved = match (limit, entry) {
             (0, Ok(entry)) => Some((entry, part)),
             _ => None,
@@ -726,6 +821,9 @@ fn main() {
             ready,
             painted,
             pointer,
+            choose,
+            arrow,
+            pick_color,
             accept,
             cancel,
             state,

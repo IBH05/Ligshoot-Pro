@@ -6,12 +6,14 @@ use crate::selection::Rect;
 #[cfg(windows)]
 mod system {
     use super::*;
-    use windows::Win32::Foundation::{CloseHandle, POINT};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::*;
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     use windows::Win32::System::ProcessStatus::*;
     use windows::Win32::System::Threading::*;
-    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub fn cursor() -> (i32, i32) {
         let mut point = POINT::default();
@@ -19,6 +21,74 @@ mod system {
             let _ = GetCursorPos(&mut point);
         }
         (point.x, point.y)
+    }
+
+    pub fn set_cursor((x, y): (i32, i32)) {
+        unsafe {
+            let _ = SetCursorPos(x, y);
+        }
+    }
+
+    /// Las ventanas a la vista, de arriba abajo.
+    pub fn windows() -> Vec<Rect> {
+        unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> BOOL {
+            // SAFETY: `found` es el vector de abajo, vivo mientras dura la llamada.
+            let found = unsafe { &mut *(found.0 as *mut Vec<Rect>) };
+            if let Some(rect) = unsafe { visible_rect(window) } {
+                found.push(rect);
+            }
+            true.into()
+        }
+
+        let mut found: Vec<Rect> = Vec::new();
+        let target = LPARAM(&mut found as *mut _ as isize);
+        unsafe {
+            let _ = EnumWindows(Some(collect), target);
+        }
+        found
+    }
+
+    unsafe fn visible_rect(window: HWND) -> Option<Rect> {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
+            return None;
+        }
+        // Las de otros escritorios virtuales y las apps suspendidas.
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        );
+        // Las que dejan pasar el ratón (superposiciones) no se pueden pinchar.
+        let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+        if cloaked != 0 || style & WS_EX_TRANSPARENT.0 != 0 {
+            return None;
+        }
+        let mut class = [0u16; 64];
+        let length = GetClassNameW(window, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..length]);
+        if class == "Progman" || class == "WorkerW" {
+            return None; // el escritorio: ahí se elige el monitor
+        }
+        // Sin la sombra invisible de Windows 10/11.
+        let mut frame = RECT::default();
+        let framed = DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut frame as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        );
+        if framed.is_err() {
+            GetWindowRect(window, &mut frame).ok()?;
+        }
+        let rect = Rect {
+            x: frame.left,
+            y: frame.top,
+            width: frame.right - frame.left,
+            height: frame.bottom - frame.top,
+        };
+        (rect.width > 24 && rect.height > 24).then_some(rect)
     }
 
     /// Copia del escritorio con GDI, igual que hace hoy `mss` en la app actual.
@@ -155,6 +225,12 @@ mod system {
         (0, 0)
     }
 
+    pub fn set_cursor(_point: (i32, i32)) {}
+
+    pub fn windows() -> Vec<Rect> {
+        Vec::new()
+    }
+
     pub fn grab(_area: Rect) -> Result<Frame, String> {
         Err("La captura solo está disponible en Windows".into())
     }
@@ -172,4 +248,6 @@ mod system {
     }
 }
 
-pub use system::{cursor, grab, memory_mb, set_start_with_system, starts_with_system};
+pub use system::{
+    cursor, grab, memory_mb, set_cursor, set_start_with_system, starts_with_system, windows,
+};

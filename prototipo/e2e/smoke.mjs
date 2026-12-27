@@ -318,6 +318,75 @@ try {
   await until("que se borre", async () => (await kept.count()) === before - 1, 5000);
   check(true, "se puede borrar una captura");
 
+  // --- selección: ventana, teclado y color --------------------------------
+  const sizeShown = () => overlay.locator(".size").innerText().catch(() => "");
+  const sizeIs = (text) => until(`una región de ${text}`, async () => (await sizeShown()) === text, 5000);
+  const press = (code) => system("hotkey", { Text: String(code) });
+  const count = async () => (await state()).reports.length;
+  const select = async () => {
+    system("hotkey");
+    await until("la selección", shown);
+    await sleep(600);
+  };
+  const center = { X: RED.X + 150, Y: RED.Y + 100 };
+  const click = () => system("drag", { ...center, X2: center.X, Y2: center.Y });
+  target = await open(RED);
+
+  await select();
+  click();
+  await sizeIs("300 × 200");
+  check(true, "un clic elige la ventana que hay debajo");
+  await overlay.keyboard.press("Shift+ArrowRight");
+  await overlay.keyboard.press("Control+Shift+ArrowDown");
+  await sizeIs("301 × 210");
+  await overlay.keyboard.press("Shift+ArrowLeft");
+  await overlay.keyboard.press("Control+Shift+ArrowUp");
+  await sizeIs("300 × 200");
+  check(true, "las flechas cambian el tamaño de la región");
+  let had = await count();
+  system("clear");
+  press(13);
+  await until("la copia de la ventana", async () => (await count()) === had + 1);
+  const picked = JSON.parse(system("clipboard"));
+  check(picked.red === 60000 && picked.width === 300, `la ventana sale exacta (${picked.red} píxeles rojos)`);
+
+  await select();
+  press(82); // R
+  await sizeIs("300 × 200");
+  check(true, "R repite la última región");
+  press(27);
+  await until("que Esc suelte la región", async () => (await overlay.locator(".toolbar").count()) === 0, 5000);
+  check(await shown() > 0, "Esc suelta la región sin cerrar");
+  press(13);
+  await sizeIs(`${screen.width} × ${screen.height}`);
+  check(true, "Enter elige el monitor");
+  press(27);
+  await until("que suelte otra vez", async () => (await overlay.locator(".toolbar").count()) === 0, 5000);
+  press(65); // A
+  await sizeIs(`${screen.width} × ${screen.height}`);
+  check(true, "A elige todos los monitores");
+  press(27);
+  await sleep(300);
+  press(27);
+  await until("que se cierre", async () => !(await shown()), 5000);
+
+  await select();
+  system("drag", { ...center, X2: center.X, Y2: center.Y }); // deja el ratón sobre el rojo
+  press(27);
+  await sleep(300);
+  system("clear");
+  had = await count();
+  press(67); // C
+  const color = await until("el color en el portapapeles", async () => system("clipboardtext"), 5000);
+  check(color === "#ff0000" && (await count()) === had, `C copia el color (${color})`);
+  // Repetir y copiar; de paso vuelve a mostrar la ventana principal.
+  await select();
+  press(82); // R
+  await sizeIs("300 × 200");
+  press(13);
+  await until("la copia repetida", async () => (await count()) === had + 1);
+  target.kill();
+
   // --- ajustes -----------------------------------------------------------
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
   const settings = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));

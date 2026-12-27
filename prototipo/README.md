@@ -10,6 +10,20 @@ resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
 objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
 con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
 
+## La selección
+
+| Acción | Resultado |
+|---|---|
+| Arrastrar | Región (puede cruzar monitores) |
+| Clic | La ventana resaltada bajo el cursor |
+| `Enter` | El monitor actual; otra vez, copiar |
+| `A` | Todos los monitores |
+| `R` | La última región capturada |
+| `C` | Copiar el color bajo el cursor |
+| Flechas | Mover el cursor o la región; con `Shift`, cambiar su tamaño; con `Ctrl`, de 10 en 10 |
+| `Esc` | Soltar la región; otra vez, salir |
+| Clic derecho | Salir |
+
 ## Ajustes
 
 Atajo de captura, carpeta donde guardar, cuántas capturas conserva el historial (o

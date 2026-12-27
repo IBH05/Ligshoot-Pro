@@ -87,3 +87,4 @@ button.danger { background: #b3362c; }
 .settings .field { border: 1px solid var(--line); white-space: nowrap; }
 .settings select { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px; }
 .settings input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+.selection.hover { outline-style: dashed; }

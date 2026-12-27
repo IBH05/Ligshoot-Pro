@@ -5,6 +5,9 @@ import type { Rect, Selection, Shot } from "./types";
 
 const LOUPE_PIXELS = 15;
 const LOUPE_SIZE = 135;
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+};
 
 export function Overlay({ index }: { index: number }) {
   const [shot, setShot] = useState<Shot | null>(null);
@@ -12,6 +15,7 @@ export function Overlay({ index }: { index: number }) {
   const image = useRef<HTMLImageElement>(null);
   const loupe = useRef<HTMLCanvasElement>(null);
   const pressed = useRef(false);
+  const pending = useRef(false);
   const queued = useRef(false);
 
   useEffect(() => {
@@ -27,11 +31,24 @@ export function Overlay({ index }: { index: number }) {
       }),
     ];
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void invoke("cancel");
-      if (event.key === "Enter") void invoke("accept", { save: false });
-      if (event.ctrlKey && event.key.toLowerCase() === "s") {
+      const letter = event.key.toLowerCase();
+      const step = ARROWS[event.key];
+      if (step) {
+        event.preventDefault();
+        const far = event.ctrlKey ? 10 : 1;
+        void invoke("arrow", { dx: step[0] * far, dy: step[1] * far, resize: event.shiftKey });
+      } else if (event.key === "Escape") {
+        // Un paso cada vez: primero suelta la región, luego cierra.
+        void (pending.current ? invoke("choose", { what: "none" }) : invoke("cancel"));
+      } else if (event.key === "Enter") {
+        void (pending.current ? invoke("accept", { save: false }) : invoke("choose", { what: "monitor" }));
+      } else if (event.ctrlKey && letter === "s") {
         event.preventDefault();
         void invoke("accept", { save: true });
+      } else if (!event.ctrlKey && !event.altKey) {
+        if (letter === "a") void invoke("choose", { what: "all" });
+        if (letter === "r") void invoke("choose", { what: "repeat" });
+        if (letter === "c") void invoke("pick_color");
       }
     };
     addEventListener("keydown", key);
@@ -50,6 +67,7 @@ export function Overlay({ index }: { index: number }) {
       new Promise((done) => setTimeout(done, 120)),
     ]);
     await invoke("ready", { id, index });
+    void invoke("pointer", { phase: "move" }); // resalta lo que ya hay bajo el ratón
     // Dos fotogramas después la imagen ya está en pantalla: ese es el tiempo real.
     requestAnimationFrame(() => requestAnimationFrame(() => void invoke("painted", { id })));
   }
@@ -106,9 +124,10 @@ export function Overlay({ index }: { index: number }) {
     );
   });
 
+  pending.current = !!selection?.pending;
   if (!shot || !monitor) return null;
 
-  const rect = selection?.rect;
+  const rect = selection?.rect ?? selection?.hover;
   const box = rect ? local(rect) : null;
   const point = here ? [(cursor[0] - monitor.x) * sx, (cursor[1] - monitor.y) * sy] : null;
   // La barra va en la ventana donde termina la región.
@@ -150,7 +169,7 @@ export function Overlay({ index }: { index: number }) {
         alt=""
       />
       {box ? (
-        <div className="selection" style={box}>
+        <div className={selection!.rect ? "selection" : "selection hover"} style={box}>
           <span className="size">
             {rect!.width} × {rect!.height}
           </span>
@@ -194,7 +213,7 @@ export function Overlay({ index }: { index: number }) {
         </div>
       )}
       {!selection?.dragging && !selection?.pending && (
-        <div className="hint">Arrastra para una región · clic para el monitor · Esc salir</div>
+        <div className="hint">Arrastra · clic: ventana · Enter monitor · A todo · R repetir · C color · Esc salir</div>
       )}
     </div>
   );

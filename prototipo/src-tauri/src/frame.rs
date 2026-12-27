@@ -45,6 +45,18 @@ impl Frame {
         Some(Frame { rect, bgra })
     }
 
+    /// El color `#rrggbb` de un punto del escritorio.
+    pub fn color_at(&self, (x, y): (i32, i32)) -> Option<String> {
+        if !self.rect.contains((x, y)) {
+            return None;
+        }
+        let at = ((y - self.rect.y) as usize * self.rect.width as usize
+            + (x - self.rect.x) as usize)
+            * 4;
+        let pixel = &self.bgra[at..at + 3];
+        Some(format!("#{:02x}{:02x}{:02x}", pixel[2], pixel[1], pixel[0]))
+    }
+
     /// BMP sin comprimir: el navegador lo lee y no cuesta codificarlo.
     pub fn bmp(&self) -> Vec<u8> {
         const HEADER: usize = 54;
@@ -185,6 +197,12 @@ mod tests {
             .unwrap();
         assert_eq!((part.rect.width, part.rect.height), (2, 1));
         assert_eq!(part.bgra, [4, 0, 9, 0, 5, 0, 9, 0]);
+    }
+
+    #[test]
+    fn reads_the_colour_under_a_point() {
+        assert_eq!(sample().color_at((0, 1)).unwrap(), "#090004");
+        assert!(sample().color_at((2, 0)).is_none());
     }
 
     #[test]
