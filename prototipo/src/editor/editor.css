@@ -2,6 +2,12 @@
   position: fixed; inset: 0; display: grid;
   grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 92px 1fr;
 }
+.editor.with-panel { grid-template: "top top top" auto "rail board side" 1fr "foot foot foot" auto / 92px 1fr 280px; }
+.textpanel { grid-area: side; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; border-left: 1px solid var(--line); background: var(--card); }
+.textpanel .title { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+.textpanel textarea { flex: 1; min-height: 40px; resize: none; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.textpanel > button { text-align: center; justify-content: center; }
+.with-panel .links { right: 292px; }
 .editor header {
   grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px;
   border-bottom: 1px solid var(--line); background: var(--card);

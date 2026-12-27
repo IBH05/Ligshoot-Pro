@@ -43,6 +43,12 @@ y se nota sobre fotos o tramas. Es un trazo más (se deshace y se borra con `V` 
 la original del historial no cambia. Pixelar y desenfocar se pueden llegar a
 reconstruir: para secretos, `K`.
 
+## Texto y traducción
+
+Con `O` se abre a la derecha el texto leído, con los renglones de cada párrafo unidos.
+Se puede corregir, copiar y traducir; si seleccionas palabras sobre la imagen, el panel
+trabaja solo con ellas. **Traducir**, arriba, sigue redibujando la imagen entera.
+
 ## Fijar, temporizador, Lens y enlaces
 
 - **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las

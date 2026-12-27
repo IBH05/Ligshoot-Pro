@@ -185,6 +185,8 @@ try {
   const read = await until("el texto en el portapapeles", async () => system("clipboardtext"), 5000);
   check(/weather/i.test(read) && /garden/i.test(read), `el OCR lee: ${read.replace(/\s+/g, " ")}`);
   await main.screenshot({ path: join(out, "4-texto.png") });
+  const panelText = (name) => main.getByRole("textbox", { name }).inputValue();
+  check(/weather/i.test(await panelText("Texto leído")), "el panel muestra el texto leído");
 
   // La traducción en línea es de un tercero: si no contesta, no es un fallo de la app.
   started = Date.now();
@@ -261,6 +263,13 @@ try {
     await main.getByRole("button", { name: "Editar" }).click();
     await main.locator(".paper canvas").waitFor();
     await sleep(500);
+    await main.keyboard.press("o");
+    await main.locator(".textline").first().waitFor({ timeout: 90000 });
+    await main.getByRole("button", { name: "Ver traducción" }).click();
+    const aside = await until("la traducción en el panel", () => panelText("Traducción"), 90000);
+    check(/jard[ií]n|tiempo|hoy/i.test(aside), `el panel traduce sin internet: ${aside.replace(/\s+/g, " ")}`);
+    await main.screenshot({ path: join(out, "9-panel.png") });
+    await main.keyboard.press("v");
     await main.getByRole("button", { name: "Traducir" }).click();
     await main.getByRole("button", { name: "Original" }).waitFor({ timeout: 90000 });
     await main.locator(".textline").first().waitFor({ timeout: 30000 });

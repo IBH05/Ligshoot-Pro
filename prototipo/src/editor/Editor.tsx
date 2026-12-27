@@ -8,6 +8,7 @@ import {
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
+import { TextPanel } from "./TextPanel";
 import { load, store, type Translation, type Work } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
@@ -79,7 +80,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [translations, setTranslations] = useState<Translation[]>(
     () => saved.get(capture.id)?.translations ?? work?.translations ?? [],
   );
-  const [layer, setLayer] = useState<{ key: string; lines: Line[] } | null>(null);
+  const [layer, setLayer] = useState<{ key: string; lines: Line[]; paragraphs?: string[] } | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
   const [target, setTarget] = useState("es");
@@ -230,6 +231,10 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const layerKey = `${history.doc.translation}:${censors}`;
   const lines: Line[] = layer?.key === layerKey ? layer.lines : [];
 
+  const picked = selectedText(lines, range);
+  const paragraphs = layer?.key === layerKey ? layer.paragraphs : undefined;
+  const readText = picked || (paragraphs ?? lines.map((line) => line.text)).join("\n");
+
   /** La imagen con solo las censuras: es lo único que el motor puede leer. */
   function readable(image: HTMLCanvasElement) {
     const output = document.createElement("canvas");
@@ -250,7 +255,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     setBusy("Leyendo el texto…");
     askEngine({ cmd: "ocr" }, [readable(shownBase)])
       .then((found) => {
-        setLayer({ key: layerKey, lines: found.lines });
+        setLayer({ key: layerKey, lines: found.lines, paragraphs: found.paragraphs });
         if (!found.lines.length) setNotice("No se detectó texto");
       })
       .catch((error) => {
@@ -621,7 +626,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     : CLICK_TOOLS.has(tool) ? "default" : "crosshair";
 
   return (
-    <div className="editor">
+    <div className={tool === "text-select" ? "editor with-panel" : "editor"}>
       <header>
         <button onClick={onBack}>← Volver</button>
         <button onClick={() => setHistory(undo)} disabled={!history.past.length} title="Ctrl+Z">Deshacer</button>
@@ -746,6 +751,10 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           )}
         </div>
       </div>
+      {tool === "text-select" && (
+        <TextPanel source={readText} partial={!!picked} target={target} offline={offline}
+          language={LANGUAGES.find(([code]) => code === target)![1]} onNotice={setNotice} />
+      )}
       <footer>
         <span>{view.width} × {view.height} px</span>
         {history.doc.crop && (

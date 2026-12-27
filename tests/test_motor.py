@@ -78,6 +78,17 @@ class MotorTest(unittest.TestCase):
         self.assertEqual(line["text"], "Hello world")
         self.assertEqual(len(line["xs"]), len(line["text"]) + 1)
         self.assertEqual(data, b"")
+        self.assertEqual(response["paragraphs"], ["Hello world"])
+
+    def test_translates_plain_text_with_accents(self):
+        with mock.patch.object(motor.translator, "translate",
+                               return_value="Adiós, niño") as translate:
+            (response, _), = ask([(
+                {"cmd": "translate_text", "target": "es", "offline": True},
+                "Goodbye, niño".encode())])
+        self.assertEqual(response["text"], "Adiós, niño")
+        translate.assert_called_once_with("Goodbye, niño", "es", True)
+        self.ocr.assert_not_called()
 
     def test_translate_reads_only_the_censored_image(self):
         visible = bytes([0, 0, 0, 255]) * (200 * 60)
