@@ -5,6 +5,7 @@ Uso: python motor/medir.py ruta/a/motor.exe   (o: python motor/motor.py)
 
 import ctypes
 import json
+import os
 import subprocess
 import sys
 import time
@@ -43,7 +44,8 @@ def picture(width, height):
 
 def main():
     motor = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.PIPE, stderr=None if os.environ.get("CT2_VERBOSE") else subprocess.DEVNULL)
+    print(f"dato  procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}", flush=True)
 
     def ask(request, payload=b""):
         motor.stdin.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n")
