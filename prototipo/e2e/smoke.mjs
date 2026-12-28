@@ -577,7 +577,9 @@ try {
   await speller.getByRole("button", { name: "Reemplazar" }).click();
   await until("la caja corregida", async () => readFileSync(typed, "utf8") === "Ayer fuimos al cine", 10000);
   check(true, "«Reemplazar» deja el texto corregido donde estaba");
-  check(system("clipboardtext") === "", "el portapapeles queda como estaba");
+  // La app lo restaura poco después de pegar.
+  await until("el portapapeles restaurado", async () => system("clipboardtext") === "", 5000);
+  check(true, "el portapapeles queda como estaba");
   textbox.kill();
   await tell("--correct 0");
   await until("el corrector en blanco desde la isla", async () => (await written()) === "", 8000);
@@ -630,7 +632,7 @@ try {
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
   const settings = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));
   await openSettings();
-  await main.locator(".settings kbd").click();
+  await main.locator(".settings kbd").first().click();
   await main.keyboard.press("Control+Alt+K");
   await until("el atajo nuevo", async () => (await settings()).hotkey === "Ctrl+Alt+K", 5000);
   await main.getByRole("combobox", { name: "Capturas en el historial" }).selectOption("0");
