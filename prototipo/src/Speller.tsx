@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { apply, applyAll, pieces, type Match } from "./speller";
+import { apply, applyAll, pieces, type Match } from "./corrections";
 
 interface Selection {
   serial: number;

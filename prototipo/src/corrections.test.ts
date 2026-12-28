@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apply, applyAll, pieces, type Match } from "./speller";
+import { apply, applyAll, pieces, type Match } from "./corrections";
 
 const match = (from: number, to: number, ...replacements: string[]): Match =>
   ({ from, to, replacements, message: "", spelling: false });
