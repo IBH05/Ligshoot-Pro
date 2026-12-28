@@ -42,8 +42,11 @@ switch ($Action) {
     $box.Dock = 'Fill'; $box.Multiline = $false; $box.Font = New-Object Drawing.Font('Arial', 16)
     $box.Text = $Text
     $box.Add_TextChanged({ [IO.File]::WriteAllText($Path, $box.Text) })
+    # Un clic lo selecciona todo; las teclas que lleguen se apuntan para diagnosticar.
+    $box.Add_MouseUp({ $box.SelectAll() })
+    $box.Add_KeyDown({ [IO.File]::AppendAllText("$Path.teclas", "$($_.KeyData) sel=$($box.SelectionLength); ") })
     $form.Controls.Add($box)
-    $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); $form.Activate(); [Console]::Out.WriteLine('lista') })
+    $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); $form.Activate(); $box.Focus(); [Console]::Out.WriteLine('lista') })
     [Windows.Forms.Application]::Run($form)
   }
   'hotkey' {

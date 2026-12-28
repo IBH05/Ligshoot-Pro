@@ -1,7 +1,7 @@
 // Abre el ejecutable real en Windows y lo maneja con ratón y teclado del sistema.
 import { execFileSync, spawn } from "node:child_process";
 import { connect } from "node:net";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -539,6 +539,7 @@ try {
   // --- corrector ----------------------------------------------------------
   const typed = join(out, "caja.txt");
   writeFileSync(typed, "");
+  writeFileSync(`${typed}.teclas`, "");
   const textbox = spawn("powershell", [...flags, "-Action", "textbox", "-X", "80", "-Y", "300", "-X2", "700", "-Y2", "40",
     "-Text", "Ayer fuimos a el cine", "-Path", typed], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((done, fail) => {
@@ -548,7 +549,6 @@ try {
   await sleep(1000);
   system("drag", { X: 400, Y: 315, X2: 400, Y2: 315 }); // un clic: la caja delante
   await sleep(300);
-  system("hotkey", { Text: "17,65" }); // Ctrl+A
   system("clear");
   system("hotkey", { Text: "17,18,67" }); // Ctrl+Alt+C
   const speller = await until("la ventana del corrector", async () => {
@@ -565,7 +565,7 @@ try {
       desktop("11-corrector-falla");
       const log = readFileSync(join(process.env.LOCALAPPDATA, "com.quicksnap.prototipo", "registro.log"), "utf8");
       console.log(`dato  registro: ${log.split("\n").filter((l) => l.includes("corrector")).join(" | ")}`);
-      console.log(`dato  la caja tiene: ${readFileSync(typed, "utf8")}`);
+      console.log(`dato  la caja recibió: ${existsSync(`${typed}.teclas`) ? readFileSync(`${typed}.teclas`, "utf8") : "nada"}`);
       throw error;
     });
   check(true, "el atajo trae lo seleccionado en otro programa");
