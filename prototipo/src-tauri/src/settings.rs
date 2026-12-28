@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+X";
+pub const DEFAULT_CORRECT_HOTKEY: &str = "Ctrl+Alt+C";
 const MAX_HISTORY: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +21,11 @@ pub struct Settings {
     /// La isla dinámica arriba en la pantalla.
     pub island: bool,
     pub after_capture: After,
+    /// El atajo del corrector está activo.
+    pub speller: bool,
+    pub correct_hotkey: String,
+    /// Palabras que el corrector da por buenas.
+    pub dictionary: Vec<String>,
 }
 
 impl Default for Settings {
@@ -30,6 +36,9 @@ impl Default for Settings {
             history_limit: 100,
             island: true,
             after_capture: After::default(),
+            speller: true,
+            correct_hotkey: DEFAULT_CORRECT_HOTKEY.into(),
+            dictionary: Vec::new(),
         }
     }
 }
@@ -87,6 +96,9 @@ pub fn load(path: &Path) -> Settings {
     if check_hotkey(&settings.hotkey).is_err() {
         settings.hotkey = DEFAULT_HOTKEY.into();
     }
+    if check_hotkey(&settings.correct_hotkey).is_err() {
+        settings.correct_hotkey = DEFAULT_CORRECT_HOTKEY.into();
+    }
     settings.history_limit = settings.history_limit.min(MAX_HISTORY);
     settings
 }
@@ -142,6 +154,9 @@ mod tests {
             history_limit: 0,
             island: false,
             after_capture: After::Quiet,
+            speller: false,
+            correct_hotkey: "Alt+F8".into(),
+            dictionary: vec!["Ligshoot".into()],
         };
         save(&path, &chosen).unwrap();
         assert_eq!(load(&path), chosen);

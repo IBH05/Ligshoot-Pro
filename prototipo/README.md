@@ -57,6 +57,22 @@ abre la selección y su menú lleva a la ventana, a Ajustes o la oculta. Se apag
 enciende en Ajustes. Windows solo deja una isla abierta: si la app actual ya muestra la
 suya, ciérrala primero.
 
+## Corregir texto
+
+Selecciona texto en cualquier programa y pulsa **Ctrl+Alt+C** (o «Corregir texto
+seleccionado» en el menú de la isla). Se abre una ventana con las faltas subrayadas;
+«Reemplazar» deja el texto corregido donde estaba. Desde la bandeja se abre en blanco.
+
+- Revisa español e inglés **en tu equipo, sin internet y sin límites**, con el motor de
+  código abierto de [LanguageTool](https://github.com/languagetool-org/languagetool)
+  (LGPL 2.1; sus `.jar` van sueltos en `corrector/lib`). No incluye el parafraseo ni las
+  reglas de pago de su servicio, ni subraya mientras escribes en otros programas.
+- Ocupa unos 125 MB en disco y, abierto, varios cientos de MB de memoria; se cierra
+  tras 5 minutos sin uso. La primera revisión tarda unos segundos.
+- En consolas no copia nada (Ctrl+C cortaría el programa): se abre en blanco.
+- En programas abiertos como administrador, Windows no deja copiar ni pegar.
+- Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).
+
 ## Anotar sin salir de la captura
 
 Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, pasos y bloque
@@ -126,7 +142,7 @@ actual), que actúa si la línea falla, o siempre.
 
 En GitHub: pestaña **Actions** → la última ejecución de **CI** en verde → **Artifacts**
 → `quicksnap-prototipo`. Descomprime **todo** y abre `quicksnap-prototipo.exe`: la carpeta
-`motor` tiene que quedar a su lado.
+`motor` y `corrector` tienen que quedar a su lado.
 
 El ejecutable no está firmado: Windows puede avisar («Más información» → «Ejecutar de
 todas formas»). Necesita WebView2, que Windows 11 ya trae. Para salir: icono de la

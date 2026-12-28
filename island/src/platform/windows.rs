@@ -42,6 +42,7 @@ const MENU_QUIT: usize = 1;
 const MENU_STARTUP: usize = 2;
 const MENU_CONFIG: usize = 3;
 const MENU_OPEN_APP: usize = 4;
+const MENU_CORRECT: usize = 7;
 const MENU_SETTINGS: usize = 5;
 const MENU_HIDE: usize = 6;
 
@@ -306,6 +307,8 @@ fn with_app<R>(action: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 unsafe fn menu(window: HWND) {
     let Ok(menu) = CreatePopupMenu() else { return };
+    // La isla no toma el foco: aquí sigue delante el programa del usuario.
+    let front = GetForegroundWindow();
     let host = with_app(|app| app.host.as_ref().map(|(h, _)| h.clone())).flatten();
     let startup = if system::starts_with_windows() {
         MF_CHECKED
@@ -313,6 +316,12 @@ unsafe fn menu(window: HWND) {
         MF_UNCHECKED
     };
     if host.is_some() {
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_CORRECT,
+            w!("Corregir texto seleccionado"),
+        );
         let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN_APP, w!("Abrir QuickSnap"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Ajustes"));
         let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE, w!("Ocultar la isla"));
@@ -349,6 +358,7 @@ unsafe fn menu(window: HWND) {
         }
     };
     match choice.0 as usize {
+        MENU_CORRECT => tell(&format!("--correct {}", front.0 as isize)),
         MENU_OPEN_APP => tell("--show"),
         MENU_SETTINGS => tell("--settings"),
         MENU_HIDE => tell("--island-off"),

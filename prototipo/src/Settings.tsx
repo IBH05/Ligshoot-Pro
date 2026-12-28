@@ -11,6 +11,9 @@ interface View {
   autostart: boolean;
   island: boolean;
   afterCapture: string;
+  speller: boolean;
+  correctHotkey: string;
+  dictionary: string[];
 }
 
 const LIMITS = [0, 25, 50, 100, 250, 500];
@@ -18,7 +21,8 @@ const LIMITS = [0, 25, 50, 100, 250, 500];
 export function Settings({ onBack }: { onBack: () => void }) {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState("");
-  const [recording, setRecording] = useState(false);
+  // Qué atajo se está grabando.
+  const [recording, setRecording] = useState<"hotkey" | "correctHotkey" | null>(null);
 
   const run = (command: string, args?: Record<string, unknown>) => {
     setError("");
@@ -33,11 +37,11 @@ export function Settings({ onBack }: { onBack: () => void }) {
       // Windows solo avisa de Impr Pant al soltarla.
       if (event.type === "keyup" && event.code !== "PrintScreen") return;
       event.preventDefault();
-      if (event.code === "Escape") return setRecording(false);
+      if (event.code === "Escape") return setRecording(null);
       const text = hotkeyText(event);
       if (!text) return;
-      setRecording(false);
-      change({ hotkey: text });
+      setRecording(null);
+      change({ [recording]: text });
     };
     addEventListener("keydown", take);
     addEventListener("keyup", take);
@@ -61,8 +65,12 @@ export function Settings({ onBack }: { onBack: () => void }) {
               <b>Atajo para capturar</b>
               <span>Funciona desde cualquier programa.</span>
             </div>
-            <button className="field" onClick={() => setRecording(!recording)} onBlur={() => setRecording(false)}>
-              {recording ? "Pulsa la combinación… (Esc cancela)" : <kbd>{view.hotkey}</kbd>}
+            <button
+              className="field"
+              onClick={() => setRecording(recording ? null : "hotkey")}
+              onBlur={() => setRecording(null)}
+            >
+              {recording === "hotkey" ? "Pulsa la combinación… (Esc cancela)" : <kbd>{view.hotkey}</kbd>}
             </button>
           </section>
           <section>
@@ -132,6 +140,41 @@ export function Settings({ onBack }: { onBack: () => void }) {
               onChange={(e) => change({ island: e.target.checked })}
             />
           </section>
+          <section>
+            <label htmlFor="speller">
+              <b>Corregir texto con un atajo</b>
+              <span>Selecciona texto en cualquier programa. Se revisa en tu equipo, sin internet.</span>
+            </label>
+            <span className="actions">
+              <button
+                className="field"
+                aria-label="Atajo del corrector"
+                onClick={() => setRecording(recording ? null : "correctHotkey")}
+                onBlur={() => setRecording(null)}
+              >
+                {recording === "correctHotkey" ? "Pulsa la combinación…" : <kbd>{view.correctHotkey}</kbd>}
+              </button>
+              <input
+                id="speller" type="checkbox" checked={view.speller}
+                onChange={(e) => change({ speller: e.target.checked })}
+              />
+            </span>
+          </section>
+          {view.dictionary.length > 0 && (
+            <section>
+              <div>
+                <b>Mi diccionario</b>
+                <span>Palabras que no se marcan como falta. Pulsa una para quitarla.</span>
+              </div>
+              <span className="actions words">
+                {view.dictionary.map((word) => (
+                  <button key={word} className="field" title="Quitar" onClick={() => change({ forgetWord: word })}>
+                    {word} ×
+                  </button>
+                ))}
+              </span>
+            </section>
+          )}
           <Cloud />
           <section>
             <div>

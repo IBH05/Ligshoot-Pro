@@ -34,6 +34,18 @@ switch ($Action) {
     $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); [Console]::Out.WriteLine('lista') })
     [Windows.Forms.Application]::Run($form)
   }
+  'textbox' {
+    # Una caja de texto de otro programa; lo que tenga se va escribiendo en $Path.
+    $form = New-Object Windows.Forms.Form
+    $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.TopMost = $true
+    $box = New-Object Windows.Forms.TextBox
+    $box.Dock = 'Fill'; $box.Multiline = $false; $box.Font = New-Object Drawing.Font('Arial', 16)
+    $box.Text = $Text
+    $box.Add_TextChanged({ [IO.File]::WriteAllText($Path, $box.Text) })
+    $form.Controls.Add($box)
+    $form.Add_Shown({ $form.SetBounds($X, $Y, $X2, $Y2); $form.Activate(); [Console]::Out.WriteLine('lista') })
+    [Windows.Forms.Application]::Run($form)
+  }
   'hotkey' {
     # Códigos de tecla separados por comas; sin ellos, Ctrl, Shift, X.
     $codes = @(if ($Text) { $Text.Split(',') } else { 0x11, 0x10, 0x58 })

@@ -13,6 +13,7 @@ mod system {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     use windows::Win32::System::ProcessStatus::*;
     use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub fn cursor() -> (i32, i32) {
@@ -21,6 +22,77 @@ mod system {
             let _ = GetCursorPos(&mut point);
         }
         (point.x, point.y)
+    }
+
+    pub fn foreground_window() -> isize {
+        // SAFETY: no toma punteros.
+        unsafe { GetForegroundWindow() }.0 as isize
+    }
+
+    pub fn focus(window: isize) {
+        // SAFETY: con un identificador que ya no vale, Windows no hace nada.
+        unsafe {
+            let _ = SetForegroundWindow(HWND(window as *mut _));
+        }
+    }
+
+    /// La consola clásica o Windows Terminal.
+    pub fn is_console(window: isize) -> bool {
+        let mut class = [0u16; 64];
+        // SAFETY: el búfer es local y la llamada respeta su tamaño.
+        let length = unsafe { GetClassNameW(HWND(window as *mut _), &mut class) }.max(0) as usize;
+        matches!(
+            String::from_utf16_lossy(&class[..length]).as_str(),
+            "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS"
+        )
+    }
+
+    /// Espera a que se suelte el atajo, para no mezclarlo con lo que se envía.
+    pub fn wait_keys_released() {
+        let held = |key: VIRTUAL_KEY| {
+            // SAFETY: solo consulta el estado de una tecla.
+            unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+        };
+        let start = std::time::Instant::now();
+        while [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+            .into_iter()
+            .any(held)
+            && start.elapsed().as_millis() < 1500
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Pulsa Ctrl+`letra` en la ventana de delante.
+    pub fn press_with_ctrl(letter: u8) -> Result<(), String> {
+        let key = |code: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: code,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        Default::default()
+                    },
+                    ..Default::default()
+                },
+            },
+        };
+        let letter = VIRTUAL_KEY(u16::from(letter));
+        let keys = [
+            key(VK_CONTROL, false),
+            key(letter, false),
+            key(letter, true),
+            key(VK_CONTROL, true),
+        ];
+        // SAFETY: el vector vive durante la llamada y el tamaño es el de INPUT.
+        let sent = unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
+        if sent as usize == keys.len() {
+            Ok(())
+        } else {
+            Err("Windows no dejó enviar las teclas a ese programa".into())
+        }
     }
 
     pub fn set_cursor((x, y): (i32, i32)) {
@@ -227,6 +299,22 @@ mod system {
 
     pub fn set_cursor(_point: (i32, i32)) {}
 
+    pub fn foreground_window() -> isize {
+        0
+    }
+
+    pub fn focus(_window: isize) {}
+
+    pub fn is_console(_window: isize) -> bool {
+        false
+    }
+
+    pub fn wait_keys_released() {}
+
+    pub fn press_with_ctrl(_letter: u8) -> Result<(), String> {
+        Err("Solo en Windows".into())
+    }
+
     pub fn windows() -> Vec<Rect> {
         Vec::new()
     }
@@ -249,7 +337,8 @@ mod system {
 }
 
 pub use system::{
-    cursor, grab, memory_mb, set_cursor, set_start_with_system, starts_with_system, windows,
+    cursor, focus, foreground_window, grab, is_console, memory_mb, press_with_ctrl, set_cursor,
+    set_start_with_system, starts_with_system, wait_keys_released, windows,
 };
 
 /// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro

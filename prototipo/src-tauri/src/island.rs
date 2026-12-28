@@ -49,6 +49,11 @@ pub fn set_enabled(app: &AppHandle, enabled: bool) {
 
 /// Lo que la isla pide desde su botón y su menú.
 fn handle(app: &AppHandle, message: &str) {
+    // «--correct 1234»: la ventana que tenía el texto al abrir el menú.
+    if let Some(front) = message.trim().strip_prefix("--correct ") {
+        crate::speller::open(app, front.parse().ok());
+        return;
+    }
     match message.trim() {
         "--capture" => {
             if let Err(error) = crate::start_capture(app) {

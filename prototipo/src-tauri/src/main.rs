@@ -11,6 +11,7 @@ mod log;
 mod platform;
 mod selection;
 mod settings;
+mod speller;
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -796,6 +797,9 @@ struct SettingsView {
     autostart: bool,
     island: bool,
     after_capture: settings::After,
+    speller: bool,
+    correct_hotkey: String,
+    dictionary: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -806,6 +810,9 @@ struct Change {
     autostart: Option<bool>,
     island: Option<bool>,
     after_capture: Option<settings::After>,
+    speller: Option<bool>,
+    correct_hotkey: Option<String>,
+    forget_word: Option<String>,
     #[serde(default)]
     default_dir: bool,
 }
@@ -820,6 +827,9 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         autostart: platform::starts_with_system(HIDDEN),
         island: current.island,
         after_capture: current.after_capture,
+        speller: current.speller,
+        correct_hotkey: current.correct_hotkey,
+        dictionary: current.dictionary,
     })
 }
 
@@ -840,15 +850,20 @@ fn settings_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(folder.join("ajustes.json"))
 }
 
-/// Cambia el atajo; si Windows no lo concede, se queda el anterior.
-fn change_hotkey(app: &AppHandle, text: &str) -> Result<(), String> {
+/// Cambia un atajo; si Windows no lo concede, se queda el anterior.
+fn change_hotkey(
+    app: &AppHandle,
+    text: &str,
+    old: &str,
+    set: impl FnOnce(&mut settings::Settings, String),
+) -> Result<(), String> {
     let wanted = settings::check_hotkey(text)?;
-    let old = settings::check_hotkey(&config(app).hotkey)?;
+    let old = settings::check_hotkey(old)?;
     let keys = app.global_shortcut();
     if wanted != old || !keys.is_registered(old) {
         keys.register(wanted)
             .map_err(|_| format!("{text} ya lo usa Windows u otro programa"))?;
-        if let Err(error) = update(app, |s| s.hotkey = text.to_owned()) {
+        if let Err(error) = update(app, |s| set(s, text.to_owned())) {
             let _ = keys.unregister(wanted);
             return Err(error);
         }
@@ -856,7 +871,24 @@ fn change_hotkey(app: &AppHandle, text: &str) -> Result<(), String> {
             let _ = keys.unregister(old);
         }
     }
-    lock(app).hotkey_error = None;
+    Ok(())
+}
+
+/// Activa o suelta el atajo del corrector según los ajustes.
+fn apply_speller(app: &AppHandle) -> Result<(), String> {
+    let current = config(app);
+    let key = settings::check_hotkey(&current.correct_hotkey)?;
+    let keys = app.global_shortcut();
+    if current.speller && !keys.is_registered(key) {
+        keys.register(key).map_err(|_| {
+            format!(
+                "{} ya lo usa Windows u otro programa",
+                current.correct_hotkey
+            )
+        })?;
+    } else if !current.speller && keys.is_registered(key) {
+        let _ = keys.unregister(key);
+    }
     Ok(())
 }
 
@@ -868,7 +900,26 @@ async fn settings_get(app: AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, String> {
     if let Some(hotkey) = &change.hotkey {
-        change_hotkey(&app, hotkey)?;
+        let old = config(&app).hotkey;
+        change_hotkey(&app, hotkey, &old, |s, text| s.hotkey = text)?;
+        lock(&app).hotkey_error = None;
+    }
+    if let Some(wanted) = change.speller {
+        update(&app, |s| s.speller = wanted)?;
+        apply_speller(&app)?;
+    }
+    if let Some(hotkey) = &change.correct_hotkey {
+        let current = config(&app);
+        if current.speller {
+            let old = current.correct_hotkey;
+            change_hotkey(&app, hotkey, &old, |s, text| s.correct_hotkey = text)?;
+        } else {
+            settings::check_hotkey(hotkey)?;
+            update(&app, |s| s.correct_hotkey = hotkey.clone())?;
+        }
+    }
+    if let Some(word) = &change.forget_word {
+        update(&app, |s| s.dictionary.retain(|known| known != word))?;
     }
     if let Some(limit) = change.history_limit {
         update(&app, |s| s.history_limit = limit)?;
@@ -1015,11 +1066,17 @@ fn main() {
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let app = app.clone();
+                        let correct = settings::check_hotkey(&config(&app).correct_hotkey)
+                            .is_ok_and(|key| key == *shortcut);
+                        // La ventana de delante, antes de que nada cambie.
+                        let front = platform::foreground_window();
                         std::thread::spawn(move || {
-                            if let Err(error) = start_capture(&app) {
+                            if correct {
+                                speller::open(&app, Some(front));
+                            } else if let Err(error) = start_capture(&app) {
                                 fail(&app, &error);
                             }
                         });
@@ -1031,6 +1088,7 @@ fn main() {
         .manage(Store::default())
         .manage(engine::Shared::default())
         .manage(extras::Shared::default())
+        .manage(speller::Shared::default())
         .manage(island::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
@@ -1079,6 +1137,11 @@ fn main() {
             extras::capture_later,
             extras::countdown_left,
             extras::countdown_cancel,
+            speller::speller_selection,
+            speller::speller_check,
+            speller::speller_replace,
+            speller::speller_copy,
+            speller::speller_learn,
             extras::open_link,
             extras::lens
         ])
@@ -1104,6 +1167,9 @@ fn main() {
                     "El atajo {hotkey} está ocupado; cámbialo en Ajustes. ({error})"
                 ));
             }
+            if let Err(error) = apply_speller(handle) {
+                log::write(&format!("corrector: {error}"));
+            }
             extras::clean_lens(handle);
             if let Ok(folder) = history_folder(handle) {
                 history::seal_all(&folder);
@@ -1115,13 +1181,18 @@ fn main() {
             }
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let later = MenuItem::with_id(app, "later", "Capturar en 5 s", true, None::<&str>)?;
+            let fix = MenuItem::with_id(app, "fix", "Corregir texto", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
             let mut tray = TrayIconBuilder::new()
                 .tooltip("QuickSnap (prototipo)")
-                .menu(&Menu::with_items(app, &[&open, &later, &quit])?)
+                .menu(&Menu::with_items(app, &[&open, &later, &fix, &quit])?)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show_main(app),
                     "later" => extras::start_timer(app),
+                    "fix" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || speller::open(&app, None));
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 });
@@ -1137,6 +1208,7 @@ fn main() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     app.state::<engine::Shared>().close_if_idle(limit);
+                    app.state::<speller::Shared>().close_if_idle(limit);
                 }
             });
             Ok(())
@@ -1150,6 +1222,9 @@ fn main() {
                 }
                 api.prevent_close();
                 let _ = window.hide();
+                if window.label() == speller::LABEL {
+                    return;
+                }
                 if window.label() != "main" {
                     close(window.app_handle());
                 } else {

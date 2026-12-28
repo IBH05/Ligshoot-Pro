@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Home } from "./Home";
 import { Overlay } from "./Overlay";
 import { Pin } from "./Pin";
+import { Speller } from "./Speller";
 import { Timer } from "./Timer";
 import "./styles.css";
 
@@ -21,6 +22,8 @@ if (label.startsWith("overlay-")) {
   createRoot(root).render(<Overlay index={Number(label.slice(8))} />);
 } else if (label.startsWith("pin-")) {
   createRoot(root).render(<Pin id={Number(label.slice(4))} />);
+} else if (label === "corrector") {
+  createRoot(root).render(<Speller />);
 } else if (label === "timer") {
   createRoot(root).render(<Timer />);
 } else {

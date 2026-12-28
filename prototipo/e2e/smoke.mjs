@@ -1,7 +1,7 @@
 // Abre el ejecutable real en Windows y lo maneja con ratón y teclado del sistema.
 import { execFileSync, spawn } from "node:child_process";
 import { connect } from "node:net";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -535,6 +535,47 @@ try {
   await main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_set", { change: { island: true } }));
   await until("la isla de vuelta", async () => island(), 8000);
   check(true, "se vuelve a encender desde los ajustes");
+
+  // --- corrector ----------------------------------------------------------
+  const typed = join(out, "caja.txt");
+  writeFileSync(typed, "");
+  const textbox = spawn("powershell", [...flags, "-Action", "textbox", "-X", "80", "-Y", "300", "-X2", "700", "-Y2", "40",
+    "-Text", "Ayer fuimos a el cine", "-Path", typed], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((done, fail) => {
+    textbox.stdout.once("data", done);
+    textbox.once("exit", () => fail(new Error("No se abrió la caja de texto")));
+  });
+  await sleep(1000);
+  system("drag", { X: 400, Y: 315, X2: 400, Y2: 315 }); // un clic: la caja delante
+  await sleep(300);
+  system("hotkey", { Text: "17,65" }); // Ctrl+A
+  system("clear");
+  system("hotkey", { Text: "17,18,67" }); // Ctrl+Alt+C
+  const speller = await until("la ventana del corrector", async () => {
+    for (const page of browser.contexts().flatMap((c) => c.pages())) {
+      const label = await page.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label).catch(() => "");
+      if (label === "corrector") return page;
+    }
+    return null;
+  }, 20000);
+  speller.on("pageerror", (e) => errors.push(e.message));
+  const written = () => speller.getByLabel("Texto").inputValue();
+  await until("el texto seleccionado en el corrector", async () => (await written()) === "Ayer fuimos a el cine");
+  check(true, "el atajo trae lo seleccionado en otro programa");
+  const start = Date.now();
+  await speller.getByText("1 por revisar").waitFor({ timeout: 60000 });
+  console.log(`dato  primera revisión: ${Date.now() - start} ms`);
+  desktop("11-corrector");
+  await speller.getByRole("button", { name: "Corregir todo" }).click();
+  await speller.getByRole("button", { name: "Reemplazar" }).click();
+  await until("la caja corregida", async () => readFileSync(typed, "utf8") === "Ayer fuimos al cine", 10000);
+  check(true, "«Reemplazar» deja el texto corregido donde estaba");
+  check(system("clipboardtext") === "", "el portapapeles queda como estaba");
+  textbox.kill();
+  await tell("--correct 0");
+  await until("el corrector en blanco desde la isla", async () => (await written()) === "", 8000);
+  check(true, "el menú de la isla abre el corrector");
+  await speller.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|hide")).catch(() => {});
 
   // --- después de capturar y registro --------------------------------------
   const afterCapture = (value) => main.evaluate(
