@@ -1,4 +1,4 @@
-"""OCR local. "precise" usa RapidOCR (PP-OCRv5 latino); "fast", el de Windows.
+"""OCR local. "precise" usa RapidOCR (PP-OCRv6); "fast", el de Windows.
 
 Los dos devuelven {"text", "boxes", "segments"} en píxeles de imagen: `boxes`
 son renglones completos y `segments` [(texto, caja)] no une columnas separadas.
@@ -170,12 +170,15 @@ def _build(backend, overrides=None):
             "Global.use_cls": False,          # el texto de pantalla no gira
             "Det.limit_type": "max",
             "Det.limit_side_len": 1280,     # con menos se pierde texto pequeño
-            "Rec.lang_type": LangRec.LATIN,
-            "Rec.ocr_version": OCRVersion.PPOCRV5,
-            "Rec.model_type": ModelType.MOBILE,
-            # Detector ligero: igual de preciso en pantallas y más rápido.
-            "Det.ocr_version": OCRVersion.PPOCRV5,
-            "Det.model_type": ModelType.MOBILE,
+            # La 6 usa un solo modelo para chino, japonés y unos 50 idiomas
+            # latinos, y viene con la librería: no hay que descargarlo. Frente
+            # a la 5 latina acierta más letra pequeña y código (ver
+            # tools/ocr_bench.py), a cambio de perder algún «¡».
+            "Rec.lang_type": LangRec.CH,
+            "Rec.ocr_version": OCRVersion.PPOCRV6,
+            "Rec.model_type": ModelType.SMALL,
+            "Det.ocr_version": OCRVersion.PPOCRV6,
+            "Det.model_type": ModelType.SMALL,
     }
     if backend == "openvino":       # 2-4 veces más rápido en CPU Intel y AMD
         _limit_openvino_memory()

@@ -13,7 +13,7 @@ winrt-Windows.Graphics.Imaging>=3.0
 winrt-Windows.Media.Ocr>=3.0
 winrt-Windows.Storage.Streams>=3.0
 
-# OCR preciso (PP-OCRv5 latino)
+# OCR preciso (PP-OCRv6, incluido desde rapidocr 3.10)
 rapidocr>=3.10
 onnxruntime>=1.17
 openvino>=2025.0

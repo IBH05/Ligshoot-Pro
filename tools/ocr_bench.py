@@ -69,12 +69,10 @@ STYLES = [
 ]
 FONTS = [("segoeui.ttf", "DejaVuSans.ttf"), ("arial.ttf", "DejaVuSans.ttf"),
          ("consola.ttf", "DejaVuSansMono.ttf")]
-# nombre -> (versión, tamaño, lado máximo al buscar el texto)
+# nombre -> (versión, idioma, tamaño, lado máximo al buscar el texto)
 MODELS = {
-    "v5-latin": (None, None, 1280),     # el actual
-    "v5-1920": (None, None, 1920),
-    "v5-2560": (None, None, 2560),
-    "v6-small": ("PPOCRV6", "SMALL", 1280),
+    "v6-small": ("PPOCRV6", "CH", "SMALL", 1280),    # el actual
+    "v5-latin": ("PPOCRV5", "LATIN", "MOBILE", 1280),
 }
 
 
@@ -156,15 +154,12 @@ def peak_memory():
 
 
 def measure(model):
-    version, size, side = MODELS[model]
-    overrides = {"Det.limit_side_len": side}
-    if version:
-        from rapidocr import LangRec, ModelType, OCRVersion
-        # La 6 es un solo modelo para todos los idiomas latinos.
-        overrides["Rec.lang_type"] = LangRec.CH
-        for stage in ("Det", "Rec"):
-            overrides[f"{stage}.ocr_version"] = OCRVersion[version]
-            overrides[f"{stage}.model_type"] = ModelType[size]
+    version, language, size, side = MODELS[model]
+    from rapidocr import LangRec, ModelType, OCRVersion
+    overrides = {"Det.limit_side_len": side, "Rec.lang_type": LangRec[language]}
+    for stage in ("Det", "Rec"):
+        overrides[f"{stage}.ocr_version"] = OCRVersion[version]
+        overrides[f"{stage}.model_type"] = ModelType[size]
     try:
         ocr_engine._rapid = ocr_engine._build("openvino", overrides)
     except ImportError:
