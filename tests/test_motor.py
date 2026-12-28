@@ -66,6 +66,10 @@ class MotorTest(unittest.TestCase):
         self.ocr = patch.start()
         self.addCleanup(patch.stop)
 
+    def test_translator_does_not_reserve_intel_memory(self):
+        self.assertIsNotNone(motor.offline_translation)
+        self.assertEqual(motor.os.environ.get("CT2_USE_MKL"), "0")
+
     def test_offline_never_uses_the_cloud(self):
         image = picture()
         head = {"cmd": "ocr", "width": 200, "height": 60, "offline": True,

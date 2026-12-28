@@ -25,19 +25,11 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Como está
+      - name: Con el ajuste
         run: python motor/medir.py python motor/motor.py
         env:
           CT2_VERBOSE: "1"
-      - name: Sin MKL
-        run: python motor/medir.py python motor/motor.py
-        env:
-          CT2_USE_MKL: "0"
-      - name: Con MKL
+      - name: Forzando MKL
         run: python motor/medir.py python motor/motor.py
         env:
           CT2_USE_MKL: "1"
-      - name: MKL sin reserva propia
-        run: python motor/medir.py python motor/motor.py
-        env:
-          MKL_DISABLE_FAST_MM: "1"

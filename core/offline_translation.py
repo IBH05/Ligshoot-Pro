@@ -7,6 +7,7 @@ Se descargan de una versión fija y se comprueba la huella de cada archivo.
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import threading
@@ -33,6 +34,10 @@ MODELS = {
                "target.spm": "e8ba58a95c4029a5c5a16c43f6784ee30fe197a1766bf2dbacc9f9b255f9361e"}),
 }
 MODEL_MB = 235      # cada sentido
+# En CPU Intel, CTranslate2 usa MKL y ocupa casi 1 GB más (2,3 frente a 1,4 GB
+# de máximo en las mediciones) sin traducir más rápido; en AMD ya no lo usa.
+# Se lee al cargar la librería, así que va antes de importarla.
+os.environ.setdefault("CT2_USE_MKL", "0")
 NAMES = {"es": "inglés → español", "en": "español → inglés"}
 # Los modelos traducen frase a frase: varias juntas pueden perder alguna.
 _SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÁÉÍÓÚÑ¿¡\"'])")
