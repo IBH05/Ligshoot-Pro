@@ -296,7 +296,8 @@ fn clean(folder: &Path, older_than: Duration) {
             .and_then(|m| m.modified())
             .ok()
             .and_then(|time| time.elapsed().ok());
-        if age.is_some_and(|age| age >= older_than) {
+        // Sin plazo se borran todas, aunque el reloj vea alguna «en el futuro».
+        if older_than.is_zero() || age.is_some_and(|age| age >= older_than) {
             let _ = std::fs::remove_file(entry.path());
         }
     }

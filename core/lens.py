@@ -42,7 +42,9 @@ def cleanup(older_than=0):
     """Borra las páginas temporales: cada una contiene una captura."""
     for page in _folder().glob("*.html"):
         try:
-            if time.time() - page.stat().st_mtime >= older_than:
+            # Sin plazo se borran todas: el reloj de Windows puede ver una
+            # recién escrita «en el futuro».
+            if older_than <= 0 or time.time() - page.stat().st_mtime >= older_than:
                 page.unlink()
         except OSError:
             log.warning("No se pudo borrar %s", page)

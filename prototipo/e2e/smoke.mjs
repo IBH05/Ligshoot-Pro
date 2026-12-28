@@ -542,7 +542,7 @@ try {
   await afterCapture("editor");
   target = await open(RED);
   await select();
-  press(82); // R
+  system("drag", { X: RED.X, Y: RED.Y, X2: RED.X + RED.X2 - 1, Y2: RED.Y + RED.Y2 - 1 });
   await sizeIs("300 × 200");
   had = await count();
   press(13);
