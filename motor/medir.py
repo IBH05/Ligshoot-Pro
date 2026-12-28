@@ -1,6 +1,6 @@
 """Cuánta memoria usa el motor tras cada paso (Windows).
 
-Uso: python motor/medir.py ruta/a/motor.exe
+Uso: python motor/medir.py ruta/a/motor.exe   (o: python motor/motor.py)
 """
 
 import ctypes
@@ -42,7 +42,7 @@ def picture(width, height):
 
 
 def main():
-    motor = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE,
+    motor = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def ask(request, payload=b""):
@@ -77,6 +77,8 @@ def main():
     while ask({"cmd": "status"})["target"]:
         time.sleep(1)
     step("tras descargar", {"cmd": "status"})
+    # La lectura sola, para no achacársela luego al traductor.
+    read("OCR 600×120 otra vez", 600, 120)
     for width, height in ((600, 120), (1280, 720), (1920, 1080), (600, 120)):
         read(f"traducir sin internet {width}×{height}", width, height,
              "translate", images=2, target="es", offline=True)
