@@ -163,7 +163,7 @@ def _limit_openvino_memory():
         CPUConfig._quicksnap = True
 
 
-def _build(backend):
+def _build(backend, overrides=None):
     from rapidocr import (EngineType, LangRec, ModelType, OCRVersion, RapidOCR)
     params = {
             "Global.log_level": "critical",
@@ -183,7 +183,7 @@ def _build(backend):
             params[f"{stage}.engine_type"] = EngineType.OPENVINO
     else:
         params["EngineConfig.onnxruntime.intra_op_num_threads"] = THREADS
-    return RapidOCR(params=params)
+    return RapidOCR(params={**params, **(overrides or {})})
 
 
 def _engine():
