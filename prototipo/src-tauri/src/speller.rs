@@ -240,6 +240,12 @@ pub fn open(app: &AppHandle, target: Option<isize>) {
     } else {
         String::new()
     };
+    // Nunca el texto: solo cuánto llegó y de qué clase de ventana.
+    log::write(&format!(
+        "corrector: {} caracteres de «{}»",
+        text.chars().count(),
+        platform::class_name(target)
+    ));
     {
         let state = app.state::<Shared>();
         let mut selection = state.selection.lock().unwrap_or_else(|p| p.into_inner());

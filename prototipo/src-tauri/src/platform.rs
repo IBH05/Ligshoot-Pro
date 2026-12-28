@@ -36,13 +36,17 @@ mod system {
         }
     }
 
-    /// La consola clásica o Windows Terminal.
-    pub fn is_console(window: isize) -> bool {
+    pub fn class_name(window: isize) -> String {
         let mut class = [0u16; 64];
         // SAFETY: el búfer es local y la llamada respeta su tamaño.
         let length = unsafe { GetClassNameW(HWND(window as *mut _), &mut class) }.max(0) as usize;
+        String::from_utf16_lossy(&class[..length])
+    }
+
+    /// La consola clásica o Windows Terminal.
+    pub fn is_console(window: isize) -> bool {
         matches!(
-            String::from_utf16_lossy(&class[..length]).as_str(),
+            class_name(window).as_str(),
             "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS"
         )
     }
@@ -305,6 +309,10 @@ mod system {
 
     pub fn focus(_window: isize) {}
 
+    pub fn class_name(_window: isize) -> String {
+        String::new()
+    }
+
     pub fn is_console(_window: isize) -> bool {
         false
     }
@@ -337,8 +345,8 @@ mod system {
 }
 
 pub use system::{
-    cursor, focus, foreground_window, grab, is_console, memory_mb, press_with_ctrl, set_cursor,
-    set_start_with_system, starts_with_system, wait_keys_released, windows,
+    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press_with_ctrl,
+    set_cursor, set_start_with_system, starts_with_system, wait_keys_released, windows,
 };
 
 /// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro

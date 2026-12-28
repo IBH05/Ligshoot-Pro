@@ -560,7 +560,14 @@ try {
   }, 20000);
   speller.on("pageerror", (e) => errors.push(e.message));
   const written = () => speller.getByLabel("Texto").inputValue();
-  await until("el texto seleccionado en el corrector", async () => (await written()) === "Ayer fuimos a el cine");
+  await until("el texto seleccionado en el corrector", async () => (await written()) === "Ayer fuimos a el cine")
+    .catch((error) => {
+      desktop("11-corrector-falla");
+      const log = readFileSync(join(process.env.LOCALAPPDATA, "com.quicksnap.prototipo", "registro.log"), "utf8");
+      console.log(`dato  registro: ${log.split("\n").filter((l) => l.includes("corrector")).join(" | ")}`);
+      console.log(`dato  la caja tiene: ${readFileSync(typed, "utf8")}`);
+      throw error;
+    });
   check(true, "el atajo trae lo seleccionado en otro programa");
   const asked = Date.now();
   await speller.getByText("1 por revisar").waitFor({ timeout: 60000 });
