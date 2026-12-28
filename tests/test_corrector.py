@@ -1,14 +1,15 @@
 """El corrector empaquetado. Se salta si no se ha compilado (corrector/empaquetar.py)."""
 import json
+import os
 import subprocess
 import unittest
 from pathlib import Path
 
 DIST = Path(__file__).resolve().parents[1] / "corrector" / "dist" / "corrector"
-JAVA = next(iter(DIST.glob("runtime/bin/java*")), None)
+JAVA = DIST / "runtime" / "bin" / ("java.exe" if os.name == "nt" else "java")
 
 
-@unittest.skipIf(JAVA is None, "el corrector no está compilado")
+@unittest.skipUnless(JAVA.is_file(), "el corrector no está compilado")
 class CorrectorTests(unittest.TestCase):
     def ask(self, *requests):
         lines = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in requests)
