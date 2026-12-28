@@ -562,9 +562,9 @@ try {
   const written = () => speller.getByLabel("Texto").inputValue();
   await until("el texto seleccionado en el corrector", async () => (await written()) === "Ayer fuimos a el cine");
   check(true, "el atajo trae lo seleccionado en otro programa");
-  const start = Date.now();
+  const asked = Date.now();
   await speller.getByText("1 por revisar").waitFor({ timeout: 60000 });
-  console.log(`dato  primera revisión: ${Date.now() - start} ms`);
+  console.log(`dato  primera revisión: ${Date.now() - asked} ms`);
   desktop("11-corrector");
   await speller.getByRole("button", { name: "Corregir todo" }).click();
   await speller.getByRole("button", { name: "Reemplazar" }).click();
