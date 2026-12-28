@@ -19,6 +19,7 @@ pub struct Settings {
     pub history_limit: usize,
     /// La isla dinámica arriba en la pantalla.
     pub island: bool,
+    pub after_capture: After,
 }
 
 impl Default for Settings {
@@ -28,8 +29,23 @@ impl Default for Settings {
             save_dir: None,
             history_limit: 100,
             island: true,
+            after_capture: After::default(),
         }
     }
+}
+
+/// Qué pasa al copiar o guardar la región elegida (fijar no abre nada).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum After {
+    /// La ventana principal, con la captura.
+    #[default]
+    Window,
+    Editor,
+    /// Nada: se sigue en lo que se estaba haciendo.
+    Quiet,
+    /// Además de copiar, un archivo en la carpeta; sin ventana.
+    Save,
 }
 
 /// Un atajo global se queda con la combinación en todo Windows: se exige algo
@@ -125,6 +141,7 @@ mod tests {
             save_dir: Some("C:/fotos año".into()),
             history_limit: 0,
             island: false,
+            after_capture: After::Quiet,
         };
         save(&path, &chosen).unwrap();
         assert_eq!(load(&path), chosen);

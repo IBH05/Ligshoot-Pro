@@ -536,6 +536,28 @@ try {
   await until("la isla de vuelta", async () => island(), 8000);
   check(true, "se vuelve a encender desde los ajustes");
 
+  // --- después de capturar y registro --------------------------------------
+  const afterCapture = (value) => main.evaluate(
+    (afterCapture) => window.__TAURI_INTERNALS__.invoke("settings_set", { change: { afterCapture } }), value);
+  await afterCapture("editor");
+  target = await open(RED);
+  await select();
+  press(82); // R
+  await sizeIs("300 × 200");
+  had = await count();
+  press(13);
+  await until("la captura para el editor", async () => (await count()) === had + 1);
+  await until("el editor con esa captura", () =>
+    main.locator(".paper canvas").evaluate((c) => c.width === 300 && c.height === 200), 10000);
+  check(true, "«Abrir en el editor» abre la captura al copiarla");
+  await main.getByRole("button", { name: /Volver/ }).click();
+  await afterCapture("window");
+  target.kill();
+  const journal = readFileSync(join(process.env.LOCALAPPDATA, "com.quicksnap.prototipo", "registro.log"), "utf8");
+  check(/monitores: \d+×\d+ .* al \d+ %/.test(journal) && /procesador: \S/.test(journal) && /captura 300×200/.test(journal),
+    "el registro apunta monitores, escalado, procesador y capturas");
+  for (const line of journal.split("\n").filter((l) => l.includes("monitores:")).slice(0, 1)) console.log(`dato  ${line}`);
+
   // --- ajustes -----------------------------------------------------------
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
   const settings = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));

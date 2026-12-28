@@ -181,7 +181,7 @@ pub fn start_timer(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(error) = show_timer(&app) {
-            eprintln!("Sin cuenta atrás a la vista: {error}");
+            crate::log::write(&format!("Sin cuenta atrás a la vista: {error}"));
         }
         for left in (1..=DELAY).rev() {
             {
@@ -228,7 +228,7 @@ pub async fn countdown_cancel(app: AppHandle) {
 
 /// Abre con el programa predeterminado. La prueba de extremo a extremo apunta
 /// en un archivo lo que se habría abierto.
-fn launch(target: &str) -> Result<(), String> {
+pub fn launch(target: &str) -> Result<(), String> {
     if let Some(log) = std::env::var_os("QUICKSNAP_OPEN_LOG") {
         use std::io::Write;
         return std::fs::OpenOptions::new()

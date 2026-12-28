@@ -66,21 +66,22 @@ async function toCanvas(png: ArrayBuffer) {
 
 // Las escrituras van en fila: una antigua nunca pisa a una más nueva.
 let queue: Promise<unknown> = Promise.resolve();
-const written = new Map<number, HTMLCanvasElement>();
+// Solo la última: es una imagen entera.
+let written: { id: number; image: HTMLCanvasElement } | null = null;
 
 export function store(id: number, work: Work): Promise<void> {
   const next = queue.then(async () => {
     const edits = serialize(work);
     const image = work.doc.translation === null ? null : work.translations[work.doc.translation]?.image;
-    if (image && written.get(id) !== image) {
+    if (image && (written?.id !== id || written.image !== image)) {
       const blob = await new Promise<Blob | null>((done) => image.toBlob(done, "image/png"));
       if (!blob) throw new Error("No se pudo codificar la traducción");
       await invoke("history_image_save", new Uint8Array(await blob.arrayBuffer()), {
         headers: { id: String(id) },
       });
-      written.set(id, image);
+      written = { id, image };
     }
-    if (edits === null) written.delete(id); // se borra también la imagen
+    if (edits === null) written = null; // se borra también la imagen
     await invoke("history_edits_save", { id, edits });
   });
   queue = next.catch(() => undefined);
@@ -91,7 +92,7 @@ export function store(id: number, work: Work): Promise<void> {
 export function seal(id: number): Promise<void> {
   const next = queue.then(async () => {
     await invoke("history_seal", { id });
-    written.delete(id);
+    written = null;
   });
   queue = next.catch(() => undefined);
   return next;
@@ -105,6 +106,6 @@ export async function load(id: number): Promise<Work | null> {
   const { doc, translation } = parse(text);
   if (!translation) return { doc: { ...doc, translation: null }, translations: [] };
   const image = await toCanvas(await invoke<ArrayBuffer>("history_image", { id }));
-  written.set(id, image);
+  written = { id, image };
   return { doc: { ...doc, translation: 0 }, translations: [{ ...translation, image }] };
 }

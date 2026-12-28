@@ -68,6 +68,14 @@ con **Censurar** pasa lo mismo al cerrar la captura (volver o cerrar la ventana)
 está abierta se puede deshacer; después ya no. Si la app se cierra antes, se graba al
 volver a abrirla. Pixelar, desenfocar y el borrador no se graban.
 
+## Preferencias y registro
+
+En Ajustes, **Después de capturar** elige entre mostrar la ventana, abrir el editor, no
+abrir nada o además guardar un archivo. El editor recuerda la herramienta de dibujo, el
+color y el grosor. `registro.log` (botón **Abrir carpeta**) apunta monitores, escalado,
+procesador, tiempos y fallos; no el contenido de las capturas, aunque las rutas pueden
+llevar tu nombre de usuario.
+
 ## Fijar, temporizador, Lens y enlaces
 
 - **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las

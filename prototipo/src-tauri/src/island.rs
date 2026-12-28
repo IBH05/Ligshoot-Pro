@@ -42,7 +42,7 @@ pub fn set_enabled(app: &AppHandle, enabled: bool) {
             .spawn()
         {
             Ok(started) => *child = Some(started),
-            Err(error) => eprintln!("No se pudo abrir la isla: {error}"),
+            Err(error) => crate::log::write(&format!("No se pudo abrir la isla: {error}")),
         }
     }
 }
@@ -63,7 +63,7 @@ fn handle(app: &AppHandle, message: &str) {
         "--island-off" => {
             // Elegido en el menú de la isla: queda apagada hasta volver a marcarla.
             if let Err(error) = crate::update(app, |s| s.island = false) {
-                eprintln!("No se guardó el ajuste: {error}");
+                crate::log::write(&format!("No se guardó el ajuste: {error}"));
             }
             set_enabled(app, false);
             let _ = app.emit("changed", ());
@@ -100,7 +100,7 @@ pub fn listen(app: AppHandle) {
                 )
             };
             if pipe.is_invalid() {
-                eprintln!("Sin canal para la isla");
+                crate::log::write("Sin canal para la isla");
                 return;
             }
             // SAFETY: `pipe` es válido y los búferes son locales.

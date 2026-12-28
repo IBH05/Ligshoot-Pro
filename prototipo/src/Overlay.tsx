@@ -26,7 +26,7 @@ export function Overlay({ index }: { index: number }) {
   const [items, setItems] = useState<Item[]>([]);
   const [drawing, setDrawing] = useState<Item | null>(null);
   const [tool, setTool] = useState<Kind | null>(null);
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState(() => localStorage.getItem("overlayColor") ?? COLORS[0]);
   const [width, setWidth] = useState(360);
   const [problem, setProblem] = useState("");
   // Lo que las teclas necesitan saber, siempre al día.
@@ -347,7 +347,10 @@ export function Overlay({ index }: { index: number }) {
               className={color === value ? "tint active" : "tint"}
               style={{ background: value }}
               aria-label={`Color ${value}`}
-              onClick={() => setColor(value)}
+              onClick={() => {
+                setColor(value);
+                localStorage.setItem("overlayColor", value);
+              }}
             />
           ))}
           <button className="tool" onClick={() => share(items.slice(0, -1))} disabled={!items.length} title="Deshacer (Ctrl+Z)">

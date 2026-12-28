@@ -6,6 +6,7 @@ mod extras;
 mod frame;
 mod history;
 mod island;
+mod log;
 mod platform;
 mod selection;
 mod settings;
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use frame::Frame;
 use selection::{Drag, Rect};
 use serde::Serialize;
+use settings::After;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
@@ -248,6 +250,7 @@ fn start_capture(app: &AppHandle) -> Result<(), String> {
 }
 
 fn fail(app: &AppHandle, message: &str) {
+    log::write(message);
     {
         let mut shared = lock(app);
         let id = shared.session.id;
@@ -567,10 +570,13 @@ fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
     // Si la región cambió mientras se dibujaba, no se hace nada.
     let Some(out) = out else { return };
     close(&app);
+    let after = config(&app).after_capture;
     let result = if pin {
         extras::pin(&app, out.clone(), Some((out.rect.x, out.rect.y))).map(|()| None)
     } else if save {
         self::save(&out, &app).map(Some)
+    } else if after == After::Save {
+        copy(&out).and_then(|()| self::save(&out, &app)).map(Some)
     } else {
         copy(&out).map(|()| None)
     };
@@ -597,10 +603,24 @@ fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
         let written =
             history_folder(&app).and_then(|folder| history::save_edits(&folder, *id, Some(edits)));
         if let Err(error) = written {
-            eprintln!("No se guardaron las anotaciones: {error}");
+            log::write(&format!("No se guardaron las anotaciones: {error}"));
         }
     }
     let entry_error = entry.as_ref().err().map(|e| format!("Sin historial: {e}"));
+    let problem = result.as_ref().err().cloned().or(entry_error.clone());
+    let opened = entry.as_ref().ok().map(|id| history::Entry {
+        id: *id,
+        width: part.rect.width,
+        height: part.rect.height,
+        edited: edits.is_some(),
+        temporary: limit == 0,
+    });
+    log::write(&format!(
+        "captura {}×{}: capturar {capture_ms} ms, selección visible {} ms",
+        part.rect.width,
+        part.rect.height,
+        visible_ms.map_or("?".into(), |ms| ms.to_string()),
+    ));
     {
         let mut shared = lock(&app);
         shared.reports.push(Report {
@@ -625,10 +645,17 @@ fn deliver(app: AppHandle, save: bool, pin: bool, drawn: Option<Drawn>) {
             _ => None,
         };
     }
-    if pin {
+    // Un fallo se enseña siempre, haya lo que haya elegido.
+    if let Some(error) = &problem {
+        log::write(error);
+        show_main(&app);
+    } else if pin || matches!(after, After::Quiet | After::Save) {
         let _ = app.emit("changed", ());
     } else {
         show_main(&app);
+        if let (After::Editor, Some(entry)) = (after, opened) {
+            let _ = app.emit("open-capture", entry);
+        }
     }
 }
 
@@ -767,6 +794,7 @@ struct SettingsView {
     history_limit: usize,
     autostart: bool,
     island: bool,
+    after_capture: settings::After,
 }
 
 #[derive(serde::Deserialize)]
@@ -776,6 +804,7 @@ struct Change {
     history_limit: Option<usize>,
     autostart: Option<bool>,
     island: Option<bool>,
+    after_capture: Option<settings::After>,
     #[serde(default)]
     default_dir: bool,
 }
@@ -789,6 +818,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         history_limit: current.history_limit,
         autostart: platform::starts_with_system(HIDDEN),
         island: current.island,
+        after_capture: current.after_capture,
     })
 }
 
@@ -846,6 +876,9 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
         update(&app, |s| s.island = wanted)?;
         island::set_enabled(&app, wanted);
     }
+    if let Some(after) = change.after_capture {
+        update(&app, |s| s.after_capture = after)?;
+    }
     if change.default_dir {
         update(&app, |s| s.save_dir = None)?;
     }
@@ -886,13 +919,18 @@ async fn text_engine(
         return Err("La imagen no llegó como datos binarios".into());
     };
     let data = data.clone();
+    let order = json["cmd"].as_str().unwrap_or("?").to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        let answer = app.state::<engine::Shared>().ask(json, &data)?;
+        let answer = app
+            .state::<engine::Shared>()
+            .ask(json, &data)
+            .inspect_err(|error| log::write(&format!("motor ({order}): {error}")))?;
         if answer.json["ok"] != true {
-            return Err(answer.json["error"]
+            let error = answer.json["error"]
                 .as_str()
-                .unwrap_or("Falló el motor de texto")
-                .to_owned());
+                .unwrap_or("Falló el motor de texto");
+            log::write(&format!("motor ({order}): {error}"));
+            return Err(error.to_owned());
         }
         Ok(tauri::ipc::Response::new(engine::pack(&answer)))
     })
@@ -931,6 +969,41 @@ fn serve(app: &AppHandle, path: &str) -> Option<(&'static str, Vec<u8>)> {
     let monitor = *session.monitors.get(second.parse::<usize>().ok()?)?;
     let bmp = session.frame.as_ref()?.crop(monitor)?.bmp();
     Some(("image/bmp", bmp))
+}
+
+/// El equipo, al principio de cada sesión: monitores, escalado y procesador.
+fn describe(app: &AppHandle) {
+    let screens: Vec<String> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let (size, at) = (m.size(), m.position());
+            let scale = (m.scale_factor() * 100.0).round();
+            format!(
+                "{}×{} en {},{} al {scale} %",
+                size.width, size.height, at.x, at.y
+            )
+        })
+        .collect();
+    let processor = std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
+    log::write(&format!(
+        "--- QuickSnap {} · monitores: {} · procesador: {processor}",
+        env!("CARGO_PKG_VERSION"),
+        screens.join("; ")
+    ));
+}
+
+#[tauri::command]
+fn log_error(message: String) {
+    log::write(&format!("interfaz: {message}"));
+}
+
+/// Abre la carpeta donde está el registro, para poder enviarlo.
+#[tauri::command]
+async fn open_log(app: AppHandle) -> Result<(), String> {
+    let folder = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    extras::launch(&folder.display().to_string())
 }
 
 fn main() {
@@ -991,6 +1064,8 @@ fn main() {
             history_image_save,
             export,
             text_engine,
+            log_error,
+            open_log,
             extras::pin_ready,
             extras::pin_drag,
             extras::pin_zoom,
@@ -1004,6 +1079,10 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle();
+            if let Ok(folder) = handle.path().app_local_data_dir() {
+                log::init(&folder);
+            }
+            describe(handle);
             let loaded = settings::load(&settings_file(handle)?);
             let hotkey = loaded.hotkey.clone();
             let with_island = loaded.island;
@@ -1015,6 +1094,7 @@ fn main() {
                     .map_err(|e| e.to_string())
             });
             if let Err(error) = registered {
+                log::write(&format!("El atajo {hotkey} no se registró: {error}"));
                 lock(handle).hotkey_error = Some(format!(
                     "El atajo {hotkey} está ocupado; cámbialo en Ajustes. ({error})"
                 ));

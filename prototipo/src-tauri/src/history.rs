@@ -15,12 +15,14 @@ use crate::selection::Rect;
 
 const THUMB: i32 = 360;
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Entry {
     pub id: u64,
     pub width: i32,
     pub height: i32,
     pub edited: bool,
+    /// Solo en memoria (historial desactivado).
+    pub temporary: bool,
 }
 
 const IMAGE: &str = "png";
@@ -66,6 +68,7 @@ pub fn list(folder: &Path) -> Vec<Entry> {
                 width,
                 height,
                 edited: file(folder, id, EDITS).is_file(),
+                temporary: false,
             })
         })
         .collect()
@@ -216,7 +219,7 @@ pub fn seal(folder: &Path, id: u64) -> Result<bool, String> {
 pub fn seal_all(folder: &Path) {
     for id in ids(folder) {
         if let Err(error) = seal(folder, id) {
-            eprintln!("No se pudo grabar lo tapado de {id}: {error}");
+            crate::log::write(&format!("No se pudo grabar lo tapado de {id}: {error}"));
         }
     }
 }
@@ -273,13 +276,15 @@ mod tests {
                     id: second,
                     width: 500,
                     height: 250,
-                    edited: false
+                    edited: false,
+                    temporary: false
                 },
                 Entry {
                     id: first,
                     width: 8,
                     height: 4,
-                    edited: false
+                    edited: false,
+                    temporary: false
                 }
             ]
         );

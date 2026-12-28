@@ -50,6 +50,10 @@ export function Home() {
       setEditing(null);
       setConfiguring(true);
     });
+    const opened = listen<Entry>("open-capture", (event) => {
+      setConfiguring(false);
+      setEditing(event.payload);
+    });
     // Cerrar la ventana cierra también la captura que se estuviera editando.
     const hidden = listen("main-hidden", () => setEditing(null));
     const timer = setInterval(refresh, 3000);
@@ -58,11 +62,12 @@ export function Home() {
       void unlisten.then((stop) => stop());
       void settings.then((stop) => stop());
       void hidden.then((stop) => stop());
+      void opened.then((stop) => stop());
     };
   }, []);
 
   if (!state) return null;
-  if (editing) return <Editor capture={editing} onBack={() => setEditing(null)} />;
+  if (editing) return <Editor key={editing.id} capture={editing} onBack={() => setEditing(null)} />;
   if (configuring) return <Settings onBack={() => setConfiguring(false)} />;
   const last = state.reports.at(-1);
   const saved: Entry | undefined =

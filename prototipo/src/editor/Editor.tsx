@@ -8,6 +8,7 @@ import {
   type Box, type History, type Item, type Point, type Tool,
 } from "./model";
 import { render } from "./render";
+import { loadStyle, saveStyle } from "./style";
 import { load, store, type Translation, type Work, type Block, seal } from "./persist";
 import { askEngine } from "./engine";
 import { Offline } from "./Offline";
@@ -35,14 +36,17 @@ const TOOLS: [Tool, string, string][] = [
 const LANGUAGES = [["es", "Español"], ["en", "Inglés"], ["fr", "Francés"], ["de", "Alemán"], ["it", "Italiano"], ["pt", "Portugués"]];
 const ZOOM_STEP = 1.2;
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2", "#ffffff", "#111111"];
-/** Como en la app actual: estos no heredan el color de dibujo. */
-const OWN_COLORS: Partial<Record<Tool, string>> = { highlight: "#ffcc00", redact: "#111111" };
 const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
 /** Se dibujan juntando todos los puntos por donde pasa el ratón. */
 const FREEHAND = new Set<Tool>(["pen", "erase"]);
 
-/** Volver a una captura no pierde lo hecho mientras la app siga abierta. */
+/** Volver a la misma captura conserva el deshacer. Solo la última: cada
+ *  traducción es una imagen entera y no pueden irse acumulando. */
 const saved = new Map<number, { history: History; translations: Translation[] }>();
+function remember(id: number, work: { history: History; translations: Translation[] }) {
+  saved.clear();
+  saved.set(id, work);
+}
 
 /** Lo que se está haciendo con el ratón, aún fuera del historial. */
 type Gesture =
@@ -86,14 +90,16 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [hovered, setHovered] = useState<Block | null>(null);
   const selecting = useRef<[number, number] | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
-  const [tool, setTool] = useState<Tool>("arrow");
-  const beforeDropper = useRef<Tool>("arrow");
-  const [drawing, setDrawing] = useState(COLORS[0]);
-  const [own, setOwn] = useState(OWN_COLORS);
+  const [preferred] = useState(loadStyle);
+  const [tool, setTool] = useState<Tool>(preferred.tool);
+  const beforeDropper = useRef<Tool>(preferred.tool);
+  const [drawing, setDrawing] = useState(preferred.drawing);
+  const [own, setOwn] = useState(preferred.own);
   const color = own[tool] ?? drawing;
   const setColor = (value: string) =>
     tool in own ? setOwn({ ...own, [tool]: value }) : setDrawing(value);
-  const [width, setWidth] = useState(4);
+  const [width, setWidth] = useState(preferred.width);
+  useEffect(() => saveStyle({ tool, drawing, own, width }), [tool, drawing, own, width]);
   const [selected, setSelected] = useState<number | null>(null);
   const [typing, setTypingState] = useState<{ at: Point; text: string } | null>(null);
   // Quitar el cuadro dispara `blur`: la referencia evita añadirlo dos veces o tras Esc.
@@ -127,7 +133,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const scale = level / devicePixelRatio; // píxel de imagen -> píxel CSS
 
   useEffect(
-    () => void saved.set(capture.id, { history, translations }),
+    () => remember(capture.id, { history, translations }),
     [capture.id, history, translations],
   );
 
@@ -153,7 +159,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     pending.current?.();
     if (!covered.current) return;
     saved.delete(capture.id); // la próxima vez se lee la imagen ya grabada
-    void seal(capture.id).catch((error) => console.error(`No se grabó lo tapado: ${error}`));
+    void seal(capture.id).catch((error) => invoke("log_error", { message: `No se grabó lo tapado: ${error}` }));
   }, []);
 
   useEffect(() => {

@@ -9,6 +9,7 @@ interface View {
   historyLimit: number;
   autostart: boolean;
   island: boolean;
+  afterCapture: string;
 }
 
 const LIMITS = [0, 25, 50, 100, 250, 500];
@@ -65,6 +66,22 @@ export function Settings({ onBack }: { onBack: () => void }) {
           </section>
           <section>
             <div>
+              <b>Después de capturar</b>
+              <span>Al copiar o guardar la región elegida.</span>
+            </div>
+            <select
+              aria-label="Después de capturar"
+              value={view.afterCapture}
+              onChange={(e) => change({ afterCapture: e.target.value })}
+            >
+              <option value="window">Mostrar la ventana</option>
+              <option value="editor">Abrir en el editor</option>
+              <option value="quiet">No abrir nada</option>
+              <option value="save">Copiar y guardar un archivo, sin abrir nada</option>
+            </select>
+          </section>
+          <section>
+            <div>
               <b>Carpeta de las capturas guardadas</b>
               <span className="path">{view.saveDir}</span>
             </div>
@@ -113,6 +130,18 @@ export function Settings({ onBack }: { onBack: () => void }) {
               id="island" type="checkbox" checked={view.island}
               onChange={(e) => change({ island: e.target.checked })}
             />
+          </section>
+          <section>
+            <div>
+              <b>Registro de errores</b>
+              <span>El archivo registro.log: equipo, tiempos y fallos, nunca tus capturas.</span>
+            </div>
+            <button
+              className="field"
+              onClick={() => void invoke("open_log").catch((reason) => setError(String(reason)))}
+            >
+              Abrir carpeta
+            </button>
           </section>
         </>
       )}
