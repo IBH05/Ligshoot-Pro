@@ -261,10 +261,11 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       return setLayer({ key: layerKey, lines: translation.lines });
     }
     setBusy("Leyendo el texto…");
-    askEngine({ cmd: "ocr" }, [readable(shownBase)])
+    askEngine({ cmd: "ocr", offline }, [readable(shownBase)])
       .then((found) => {
         setLayer({ key: layerKey, lines: found.lines });
-        if (!found.lines.length) setNotice("No se detectó texto");
+        if (found.notice) setNotice(found.notice);
+        else if (!found.lines.length) setNotice("No se detectó texto");
       })
       .catch((error) => {
         setLayer({ key: layerKey, lines: [] }); // no reintentar en bucle
@@ -298,6 +299,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
       show(translations.length);
       setTool("text-select");
+      if (found.notice) setNotice(found.notice);
     } catch (error) {
       setNotice(String(error));
     } finally {

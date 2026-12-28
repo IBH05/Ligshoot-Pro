@@ -76,6 +76,20 @@ color y el grosor. `registro.log` (botón **Abrir carpeta**) apunta monitores, e
 procesador, tiempos y fallos; no el contenido de las capturas, aunque las rutas pueden
 llevar tu nombre de usuario.
 
+## Nube (opcional): Azure
+
+Apagada por defecto. En **Ajustes → Nube** hay dos servicios, cada uno con su recurso de
+Azure (créalos en la capa gratuita **F0**, que no cobra):
+
+- **Traducir** (recurso *Translator*): clave y región. Sale solo el texto, sin lo censurado.
+- **Leer la imagen** (recurso *Computer Vision*): clave y dirección
+  `https://…cognitiveservices.azure.com`. Sale la imagen con las censuras puestas.
+
+La clave se guarda cifrada con tu cuenta de Windows. QuickSnap cuenta lo enviado, lo
+muestra por día y deja de enviar al llegar al tope (por defecto, el 95 % de 2.000.000 de
+caracteres y 5.000 imágenes al mes); entonces usa el lector y el traductor de siempre.
+**Censurar** y **Traducir sin internet** nunca envían nada a Azure.
+
 ## Fijar, temporizador, Lens y enlaces
 
 - **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las

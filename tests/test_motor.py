@@ -66,6 +66,31 @@ class MotorTest(unittest.TestCase):
         self.ocr = patch.start()
         self.addCleanup(patch.stop)
 
+    def test_offline_never_uses_the_cloud(self):
+        image = picture()
+        head = {"cmd": "ocr", "width": 200, "height": 60, "offline": True,
+                "azure": {"read": {"key": "k"}}}
+        with mock.patch.object(motor.azure, "read") as read:
+            motor.handle(head, image)
+            read.assert_not_called()
+
+    def test_cloud_reader_falls_back_to_this_computer(self):
+        head = {"cmd": "ocr", "width": 200, "height": 60,
+                "azure": {"read": {"key": "k"}}}
+        with mock.patch.object(motor.azure, "read",
+                               side_effect=motor.azure.AzureError("sin cuota")):
+            response, _ = motor.handle(head, picture())
+        self.assertTrue(response["lines"])
+        self.assertIn("sin cuota", response["notice"])
+        self.ocr.assert_called_once()
+
+    def test_censor_never_leaves_the_computer(self):
+        head = {"cmd": "censor", "width": 200, "height": 60,
+                "azure": {"read": {"key": "k"}}}
+        with mock.patch.object(motor.azure, "read") as read:
+            motor.handle(head, picture())
+            read.assert_not_called()
+
     def test_colour_order_is_converted(self):
         image, = motor._images(bytes([1, 2, 3, 255]), 1, 1, 1)
         self.assertEqual(image[0, 0].tolist(), [3, 2, 1])

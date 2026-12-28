@@ -17,7 +17,8 @@ import numpy as np  # noqa: E402
 from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
-from core import image_translation, ocr_engine, offline_translation, privacy  # noqa: E402
+from core import (azure, image_translation, ocr_engine, offline_translation,  # noqa: E402
+                  privacy)
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
@@ -76,6 +77,29 @@ def _lines(segments, words):
             for line in TextLayer(segments, words).lines]
 
 
+def _read(image, cloud, notices):
+    """Con Azure si está encendido; si no puede, con el lector del equipo."""
+    if cloud.get("read"):
+        try:
+            return azure.read(image, cloud["read"])
+        except azure.AzureError as exc:
+            log.warning("Lectura con Azure: %s", exc)
+            notices.append(f"Azure no leyó ({exc}); se leyó en tu equipo")
+    return ocr_engine.recognize(image)
+
+
+def _translate(blocks, target, offline, cloud, notices):
+    if cloud.get("translate"):
+        try:
+            return image_translation.translate_blocks(
+                blocks, target, offline,
+                lambda texts: azure.translate(texts, target, cloud["translate"]))
+        except azure.AzureError as exc:
+            log.warning("Traducción con Azure: %s", exc)
+            notices.append(f"Azure no tradujo ({exc}); se usó el traductor de siempre")
+    return image_translation.translate_blocks(blocks, target, offline)
+
+
 def handle(request, payload):
     """Devuelve (respuesta, bytes). La primera imagen es la que se puede leer."""
     command = request.get("cmd")
@@ -85,12 +109,26 @@ def handle(request, payload):
         if command == "download":
             _start_download(request.get("target"))
         return _status(), b""
+    offline = bool(request.get("offline"))
+    # «Sin internet» manda: ni traducir ni leer fuera.
+    cloud = {} if offline and command != "azure_test" else request.get("azure") or {}
+    if command == "azure_test":
+        service = request.get("service")
+        if service not in cloud:
+            raise RuntimeError("Primero guarda la clave y enciéndelo")
+        if service == "translate":
+            azure.translate(["Hello"], "es", cloud["translate"])
+        else:
+            azure.read(np.full((64, 256, 3), 255, np.uint8), cloud["read"])
+        return {}, b""
     width, height = int(request["width"]), int(request["height"])
+    notices = []
 
     if command == "ocr":
         visible, = _images(payload, width, height, 1)
-        found = ocr_engine.recognize(visible)
-        return {"lines": _lines(found["segments"], found["words"])}, b""
+        found = _read(visible, cloud, notices)
+        return {"lines": _lines(found["segments"], found["words"]),
+                "notice": " · ".join(notices)}, b""
 
     if command == "censor":
         # Con la traducción a la vista llegan las dos imágenes: cada dato se
@@ -104,12 +142,11 @@ def handle(request, payload):
     if command == "translate":
         # `visible` lleva las censuras puestas: lo tapado ni se lee ni se envía.
         base, visible = _images(payload, width, height, 2)
-        found = ocr_engine.recognize(visible)
+        found = _read(visible, cloud, notices)
         blocks = image_translation.group_blocks(found["segments"])
         if not blocks:
             raise RuntimeError("No se detectó texto")
-        changed = image_translation.translate_blocks(
-            blocks, request.get("target", "es"), bool(request.get("offline")))
+        changed = _translate(blocks, request.get("target", "es"), offline, cloud, notices)
         if not changed:
             raise RuntimeError("No hay nada que traducir a ese idioma")
         placed = ([], [])
@@ -125,7 +162,8 @@ def handle(request, payload):
         # Para ver sobre la imagen qué decía cada párrafo traducido.
         originals = [dict(zip(("x", "y", "width", "height"), map(int, b.box)),
                           original=b.text) for b in changed]
-        return {"lines": lines, "blocks": originals}, _rgba(image)
+        return {"lines": lines, "blocks": originals,
+                "notice": " · ".join(notices)}, _rgba(image)
 
     raise ValueError(f"Orden desconocida: {command}")
 

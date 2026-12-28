@@ -76,15 +76,21 @@ def keep_literals(original, translated):
     return _LITERAL.sub(lambda m: next(literals, m.group()), translated)
 
 
-def translate_blocks(blocks, target, offline=False):
-    """Rellena `translation` y devuelve solo los bloques que cambian."""
+def translate_blocks(blocks, target, offline=False, provider=None):
+    """Rellena `translation` y devuelve solo los bloques que cambian.
+
+    `provider` (lista de textos -> lista) sustituye al traductor de siempre.
+    """
     wanted = [b for b in blocks if translatable(b.text)]
     if not wanted:
         return []
     texts = [b.text for b in wanted]
-    results = translator.translate("\n".join(texts), target, offline).split("\n")
-    if len(results) != len(texts):      # el servicio unió o partió líneas
-        results = [translator.translate(t, target, offline) for t in texts]
+    if provider:
+        results = provider(texts)
+    else:
+        results = translator.translate("\n".join(texts), target, offline).split("\n")
+        if len(results) != len(texts):      # el servicio unió o partió líneas
+            results = [translator.translate(t, target, offline) for t in texts]
     changed = []
     for block, result in zip(wanted, results):
         result = keep_literals(block.text, result)

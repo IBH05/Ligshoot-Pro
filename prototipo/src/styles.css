@@ -102,3 +102,30 @@ button.danger { background: #b3362c; }
 .toolbar .tool:disabled { opacity: 0.35; }
 .toolbar .tint { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid #ffffff40; flex: none; }
 .toolbar .tint.active { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Nube y su consumo */
+.settings h2 { font-size: 15px; margin-top: 10px; }
+.settings .note { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.settings section.cloud { flex-direction: column; align-items: stretch; gap: 10px; }
+.settings .cloud header { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.cloud form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cloud input:not([type="checkbox"]) { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px; flex: 1; min-width: 160px; user-select: text; }
+.settings .cloud label.limit { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; }
+.cloud .limit input { min-width: 0; width: 110px; flex: none; }
+.cloud .actions { display: flex; gap: 6px; }
+.meter-label { display: flex; justify-content: space-between; font-size: 13px; }
+.meter { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+.meter div { height: 100%; border-radius: 4px; background: var(--accent); }
+.meter.near div { background: #fab219; }
+.chart figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.chart .bars { display: flex; gap: 2px; height: 56px; border-bottom: 1px solid var(--line); }
+.chart .slot { flex: 1; max-width: 24px; display: flex; align-items: flex-end; }
+.chart .slot:hover { background: #ffffff10; }
+.chart .bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; }
+.chart details { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.chart th { text-align: left; font-weight: normal; padding-right: 12px; }
+.settings .cloud div.meter-label, .settings .cloud div.bars { flex-direction: row; }
+.settings .cloud div.meter-label { justify-content: space-between; }
+.settings .cloud div.bars { gap: 2px; }
+.settings .cloud div.slot { flex-direction: row; align-items: flex-end; justify-content: center; gap: 0; height: 100%; }
+.settings .cloud div.meter { display: block; flex: none; }

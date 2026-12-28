@@ -558,6 +558,26 @@ try {
     "el registro apunta monitores, escalado, procesador y capturas");
   for (const line of journal.split("\n").filter((l) => l.includes("monitores:")).slice(0, 1)) console.log(`dato  ${line}`);
 
+  // --- nube: clave cifrada y consumo contado -------------------------------
+  const call = (command, args) => main.evaluate(
+    ([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
+  const secret = "clave-inventada-para-la-prueba";
+  await call("cloud_set", { change: { service: "translate", key: secret, region: "westeurope" } });
+  const vault = readFileSync(join(process.env.APPDATA, "com.quicksnap.prototipo", "nube.json"), "utf8");
+  check(!vault.includes(secret) && !vault.includes(Buffer.from(secret).toString("base64")),
+    "la clave de Azure se guarda cifrada");
+  // Con una clave falsa Azure la rechaza, pero el envío ya quedó contado.
+  const answer = await main.evaluate(async () => {
+    const reply = await window.__TAURI_INTERNALS__.invoke("text_engine", new Uint8Array(0), {
+      headers: { request: JSON.stringify({ cmd: "azure_test", service: "translate" }) },
+    }).then(() => "sin error", String);
+    return reply;
+  });
+  console.log(`dato  Azure con clave falsa: ${answer}`);
+  const usage = Object.values((await call("cloud_get")).usage).reduce((sum, day) => sum + (day.chars ?? 0), 0);
+  check(answer !== "sin error" && usage === 5, "el motor descifra la clave, la prueba falla y se cuentan 5 caracteres");
+  await call("cloud_set", { change: { service: "translate", key: "" } });
+
   // --- ajustes -----------------------------------------------------------
   const openSettings = () => main.getByRole("button", { name: "Ajustes" }).click();
   const settings = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("settings_get"));

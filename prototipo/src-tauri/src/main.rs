@@ -1,6 +1,7 @@
 // Sin consola en la versión final.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cloud;
 mod engine;
 mod extras;
 mod frame;
@@ -914,7 +915,8 @@ async fn text_engine(
         .get("request")
         .and_then(|value| value.to_str().ok())
         .ok_or("Falta la petición")?;
-    let json: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut json: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    cloud::attach(&app, &mut json);
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
         return Err("La imagen no llegó como datos binarios".into());
     };
@@ -1064,6 +1066,9 @@ fn main() {
             history_image_save,
             export,
             text_engine,
+            cloud::cloud_get,
+            cloud::cloud_set,
+            cloud::cloud_reset_usage,
             log_error,
             open_log,
             extras::pin_ready,

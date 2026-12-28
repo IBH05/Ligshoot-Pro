@@ -251,3 +251,32 @@ mod system {
 pub use system::{
     cursor, grab, memory_mb, set_cursor, set_start_with_system, starts_with_system, windows,
 };
+
+/// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro
+/// usuario u otro equipo no sirve.
+#[cfg(windows)]
+pub fn protect(data: &[u8], seal: bool) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    // Seguro: `input` vive durante la llamada, que no lo modifica; lo que
+    // devuelve en `output` se copia y se libera con LocalFree.
+    unsafe {
+        let flags = CRYPTPROTECT_UI_FORBIDDEN;
+        if seal {
+            CryptProtectData(&input, None, None, None, None, flags, &mut output)
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, flags, &mut output)
+        }
+        .map_err(|e| format!("Windows no pudo proteger la clave: {e}"))?;
+        let copy = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
+        Ok(copy)
+    }
+}

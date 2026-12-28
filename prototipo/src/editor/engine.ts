@@ -6,6 +6,8 @@ export interface Reply {
   lines: Line[];
   blocks?: Block[];
   boxes: [number, number, number, number][];
+  /** Avisos, p. ej. que Azure no respondió y se usó otra cosa. */
+  notice?: string;
 }
 
 export interface Models {

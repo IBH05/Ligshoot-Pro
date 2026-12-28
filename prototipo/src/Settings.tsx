@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { Cloud } from "./Cloud";
 import { hotkeyText } from "./hotkey";
 
 interface View {
@@ -131,6 +132,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
               onChange={(e) => change({ island: e.target.checked })}
             />
           </section>
+          <Cloud />
           <section>
             <div>
               <b>Registro de errores</b>
