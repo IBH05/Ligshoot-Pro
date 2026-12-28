@@ -65,13 +65,16 @@ STYLES = [
     ("poco contraste 14", 14, 130, 215, None),
     ("jpeg 13", 13, 40, 245, 55),
     ("grande 24", 24, 10, 255, None),
+    ("diminuta 9", 9, 20, 255, None),
 ]
 FONTS = [("segoeui.ttf", "DejaVuSans.ttf"), ("arial.ttf", "DejaVuSans.ttf"),
          ("consola.ttf", "DejaVuSansMono.ttf")]
+# nombre -> (versión, tamaño, lado máximo al buscar el texto)
 MODELS = {
-    "v5-latin": {},     # el actual
-    "v6-small": ("PPOCRV6", "SMALL"),
-    "v6-medium": ("PPOCRV6", "MEDIUM"),
+    "v5-latin": (None, None, 1280),     # el actual
+    "v5-1920": (None, None, 1920),
+    "v5-2560": (None, None, 2560),
+    "v6-small": ("PPOCRV6", "SMALL", 1280),
 }
 
 
@@ -153,12 +156,12 @@ def peak_memory():
 
 
 def measure(model):
-    overrides = {}
-    if MODELS[model]:
+    version, size, side = MODELS[model]
+    overrides = {"Det.limit_side_len": side}
+    if version:
         from rapidocr import LangRec, ModelType, OCRVersion
         # La 6 es un solo modelo para todos los idiomas latinos.
         overrides["Rec.lang_type"] = LangRec.CH
-        version, size = MODELS[model]
         for stage in ("Det", "Rec"):
             overrides[f"{stage}.ocr_version"] = OCRVersion[version]
             overrides[f"{stage}.model_type"] = ModelType[size]
