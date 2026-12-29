@@ -1,9 +1,11 @@
 /** Anotar sobre la selección, sin abrir el editor. Las posiciones son físicas, de escritorio. */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { bounds, empty, moved, type Item, type Kind } from "./editor/model";
+import { askEngine } from "./editor/engine";
+import { bounds, empty, hides, moved, type Item, type Kind } from "./editor/model";
 import { serialize } from "./editor/persist";
 import { render } from "./editor/render";
+import type { Line } from "./editor/textlayer";
 import type { Rect } from "./types";
 
 /** Se eligen con números: las letras ya eligen regiones (A, R, C). */
@@ -24,22 +26,66 @@ export const colorFor = (kind: Kind, chosen: string) =>
 /** Lo dibujado se ve en todos los monitores: una región puede cruzar varios. */
 export const share = (items: Item[]) => void emit("annotations", items);
 
-/** Copia, guarda o fija la región, con lo dibujado encima si lo hay. */
-export async function finish(rect: Rect, items: Item[], save: boolean, pin: boolean) {
-  if (!items.length) return invoke("accept", { save, pin });
-  const local = items.map((item) => moved(item, -rect.x, -rect.y));
-  const image = document.createElement("canvas");
-  image.width = rect.width;
-  image.height = rect.height;
-  const context = image.getContext("2d")!;
+function canvas(width: number, height: number) {
+  const output = document.createElement("canvas");
+  output.width = width;
+  output.height = height;
+  return output;
+}
+
+/** La región elegida, tal como se capturó. */
+async function regionImage(rect: Rect) {
+  const image = canvas(rect.width, rect.height);
   const pixels = new Uint8ClampedArray(await invoke<ArrayBuffer>("region_image"));
-  context.putImageData(new ImageData(pixels, rect.width, rect.height), 0, 0);
-  const base = document.createElement("canvas");
-  base.width = rect.width;
-  base.height = rect.height;
-  base.getContext("2d")!.drawImage(image, 0, 0);
-  render(context, base, local, { x: 0, y: 0, width: rect.width, height: rect.height });
-  const drawn = context.getImageData(0, 0, rect.width, rect.height).data;
+  image.getContext("2d")!.putImageData(new ImageData(pixels, rect.width, rect.height), 0, 0);
+  return image;
+}
+
+/** `image` (la región) con lo dibujado encima; `items` en posiciones de escritorio. */
+function annotated(image: HTMLCanvasElement, rect: Rect, items: Item[]) {
+  const output = canvas(image.width, image.height);
+  const local = items.map((item) => moved(item, -rect.x, -rect.y));
+  render(output.getContext("2d")!, image, local, { x: 0, y: 0, width: image.width, height: image.height });
+  return output;
+}
+
+/** Lee el texto de la región sin abrir el editor ni guardar nada. */
+export async function readRegion(rect: Rect, items: Item[], offline: boolean) {
+  const covered = annotated(await regionImage(rect), rect, items.filter(hides));
+  const found = await askEngine({ cmd: "ocr", offline }, [covered]);
+  return { text: plain(found.lines), notice: found.notice };
+}
+
+/** La región con su texto traducido al español dibujado encima. */
+export async function translateRegion(rect: Rect, items: Item[], offline: boolean) {
+  const image = await regionImage(rect);
+  const covered = annotated(image, rect, items.filter(hides));
+  const found = await askEngine({ cmd: "translate", target: "es", offline }, [image, covered]);
+  return { text: plain(found.lines), image: found.image!, notice: found.notice };
+}
+
+const plain = (lines: Line[]) =>
+  [...lines].sort((a, b) => a.y - b.y || a.x - b.x).map((line) => line.text).join("\n");
+
+/** Manda a Google Lens la región como se ve. */
+export async function lensRegion(rect: Rect, items: Item[], translated?: HTMLCanvasElement) {
+  const output = annotated(translated ?? await regionImage(rect), rect, items);
+  const shrink = Math.min(1, 1600 / Math.max(output.width, output.height));
+  const small = canvas(Math.max(1, Math.round(output.width * shrink)), Math.max(1, Math.round(output.height * shrink)));
+  const context = small.getContext("2d")!;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(output, 0, 0, small.width, small.height);
+  const png = await new Promise<Blob | null>((done) => small.toBlob(done, "image/png"));
+  if (!png) throw "No se pudo preparar la imagen";
+  await invoke("lens", new Uint8Array(await png.arrayBuffer()));
+}
+
+/** Copia, guarda o fija la región, con la traducción y lo dibujado si los hay. */
+export async function finish(rect: Rect, items: Item[], save: boolean, pin: boolean, translated?: HTMLCanvasElement) {
+  if (!items.length && !translated) return invoke("accept", { save, pin });
+  const local = items.map((item) => moved(item, -rect.x, -rect.y));
+  const output = annotated(translated ?? await regionImage(rect), rect, items);
+  const drawn = output.getContext("2d")!.getImageData(0, 0, rect.width, rect.height).data;
   // Lo tapado con el bloque se graba en la imagen del historial; el resto se
   // guarda aparte, para poder cambiarlo en el editor.
   const hide = local.filter((item) => item.kind === "redact").map((item) => {

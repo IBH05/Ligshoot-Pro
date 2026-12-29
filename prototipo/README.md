@@ -64,7 +64,7 @@ seleccionado» en el menú de la isla). Se abre una ventana con las faltas subra
 «Reemplazar» deja el texto corregido donde estaba. Desde la bandeja se abre en blanco.
 
 **Corrección rápida (F8):** corrige en el sitio, sin ventana, la selección o la línea
-desde el principio hasta el cursor. Aplica la primera sugerencia de cada falta, así
+desde el principio del párrafo hasta el cursor. Aplica la primera sugerencia de cada falta, así
 que conviene mirar el resultado; se deshace con Ctrl+Z. La app no vigila el teclado.
 F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo en Ajustes.
 
@@ -82,6 +82,18 @@ F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo e
 - En consolas no copia nada (Ctrl+C cortaría el programa): se abre en blanco.
 - En programas abiertos como administrador, Windows no deja copiar ni pegar.
 - Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).
+
+## Leer, traducir y Lens sin salir de la captura
+
+En la misma barra, sin abrir el editor ni añadir nada al historial:
+
+- **Leer texto** (`T`): copia el texto y lo muestra al lado. Lee letra latina, china,
+  japonesa y cirílica.
+- **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción al español sobre la región;
+  otra vez, vuelve al original. Sin internet solo se traduce desde inglés.
+- **Lens** (`L`): manda la región a Google Lens en el navegador.
+
+`Ctrl+C` copia el texto leído o traducido; sin él, la imagen.
 
 ## Anotar sin salir de la captura
 

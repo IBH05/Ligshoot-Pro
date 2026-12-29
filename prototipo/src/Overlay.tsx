@@ -1,11 +1,20 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { colorFor, COLORS, finish, share, TOOLS, WIDTH } from "./annotate";
+import { colorFor, COLORS, finish, lensRegion, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
 import type { Rect, Selection, Shot } from "./types";
+
+/** Lo leído o traducido de la región, mientras no se cambie. */
+interface Result {
+  text: string;
+  /** La región con la traducción dibujada. */
+  image?: HTMLCanvasElement;
+  notice?: string;
+}
+type Quick = "read" | "translate" | "lens";
 
 const LOUPE_PIXELS = 15;
 const LOUPE_SIZE = 135;
@@ -29,14 +38,60 @@ export function Overlay({ index }: { index: number }) {
   const [color, setColor] = useState(() => localStorage.getItem("overlayColor") ?? COLORS[0]);
   const [width, setWidth] = useState(360);
   const [problem, setProblem] = useState("");
+  const [result, setResult] = useState<Result | null>(null);
+  const [busy, setBusy] = useState("");
+  // Cada petición lleva su número: si la región cambia, la respuesta se descarta.
+  const turn = useRef(0);
   // Lo que las teclas necesitan saber, siempre al día.
-  const now = useRef({ items, tool, rect: null as Rect | null });
+  const now = useRef({ items, tool, rect: null as Rect | null, result, busy });
   // El monitor como lienzo: de él salen los píxeles de lo que se dibuja.
   const base = useRef<HTMLCanvasElement | null>(null);
 
   function done(save: boolean, pin: boolean) {
-    const { items, rect } = now.current;
-    if (rect) void finish(rect, items, save, pin).catch((error) => setProblem(String(error)));
+    const { items, rect, result, busy } = now.current;
+    if (rect && !busy) void finish(rect, items, save, pin, result?.image).catch((error) => setProblem(String(error)));
+  }
+
+  function forget() {
+    turn.current++;
+    setResult(null);
+    setBusy("");
+  }
+
+  function copyText(text: string) {
+    void navigator.clipboard.writeText(text).then(
+      () => setResult((old) => old && { ...old, notice: "Texto copiado" }),
+      () => setProblem("No se pudo copiar el texto"),
+    );
+  }
+
+  async function quick(what: Quick) {
+    const { items, rect, result, busy } = now.current;
+    if (!rect || busy) return;
+    const mine = ++turn.current;
+    const offline = localStorage.getItem("offline") === "1";
+    setProblem("");
+    setBusy(what === "read" ? "Leyendo el texto…" : what === "translate" ? "Traduciendo al español…" : "Abriendo Google Lens…");
+    now.current.busy = what; // una tecla repetida no lo pide dos veces
+    try {
+      if (what === "lens") {
+        await lensRegion(rect, items, result?.image);
+        if (mine === turn.current) void invoke("cancel");
+      } else if (what === "read") {
+        const found = await readRegion(rect, items, offline);
+        if (mine !== turn.current) return;
+        if (!found.text) return setProblem("No se detectó texto");
+        await navigator.clipboard.writeText(found.text);
+        setResult({ text: found.text, notice: found.notice || "Texto copiado" });
+      } else {
+        const found = await translateRegion(rect, items, offline);
+        if (mine === turn.current) setResult(found);
+      }
+    } catch (error) {
+      if (mine === turn.current) setProblem(String(error));
+    } finally {
+      if (mine === turn.current) setBusy("");
+    }
   }
 
   useEffect(() => {
@@ -45,6 +100,7 @@ export function Overlay({ index }: { index: number }) {
       setDrawing(null);
       setTool(null);
       setProblem("");
+      forget();
       base.current = null;
     };
     const unlisten = [
@@ -73,8 +129,18 @@ export function Overlay({ index }: { index: number }) {
       const step = ARROWS[event.key];
       const picked = TOOLS.find(([, digit]) => digit === event.key);
       if (event.ctrlKey && letter === "z") {
+        // Deshace lo dibujado; sin dibujos, traduce o vuelve al original.
         event.preventDefault();
-        share(now.current.items.slice(0, -1));
+        if (now.current.items.length) share(now.current.items.slice(0, -1));
+        else if (event.repeat || !pending.current) return;
+        else if (now.current.result?.image) forget();
+        else void quick("translate");
+      } else if (event.ctrlKey && letter === "c") {
+        // Con texto marcado en el panel, lo copia el propio navegador.
+        if (!pending.current || String(getSelection())) return;
+        event.preventDefault();
+        if (now.current.result) copyText(now.current.result.text);
+        else done(false, false);
       } else if (picked && pending.current && !event.ctrlKey) {
         setTool((current) => (current === picked[0] ? null : picked[0]));
       } else if (step) {
@@ -83,7 +149,8 @@ export function Overlay({ index }: { index: number }) {
         void invoke("arrow", { dx: step[0] * far, dy: step[1] * far, resize: event.shiftKey });
       } else if (event.key === "Escape") {
         // Un paso cada vez: deja la herramienta, suelta la región y cierra.
-        if (now.current.tool) setTool(null);
+        if (now.current.result || now.current.busy) forget();
+        else if (now.current.tool) setTool(null);
         else void (pending.current ? invoke("choose", { what: "none" }) : invoke("cancel"));
       } else if (event.key === "Enter") {
         if (pending.current) done(false, false);
@@ -96,6 +163,8 @@ export function Overlay({ index }: { index: number }) {
         if (letter === "r") void invoke("choose", { what: "repeat" });
         if (letter === "c") void invoke("pick_color");
         if (letter === "f" && pending.current) done(false, true);
+        if (letter === "t" && pending.current && !event.repeat) void quick("read");
+        if (letter === "l" && pending.current && !event.repeat) void quick("lens");
       }
     };
     addEventListener("keydown", key);
@@ -172,7 +241,7 @@ export function Overlay({ index }: { index: number }) {
   });
 
   pending.current = !!selection?.pending;
-  now.current = { items, tool, rect: selection?.pending ? selection.rect : null };
+  now.current = { items, tool, rect: selection?.pending ? selection.rect : null, result, busy };
 
   // La parte de la región que cae en este monitor, en sus píxeles.
   const region = selection?.rect;
@@ -183,7 +252,11 @@ export function Overlay({ index }: { index: number }) {
     height: Math.min(monitor.height, region.y + region.height - monitor.y) - Math.max(0, region.y - monitor.y),
   };
   const all = drawing ? [...items, drawing] : items;
-  const paintable = !!part && part.width > 0 && part.height > 0 && all.length > 0;
+  const translated = result?.image;
+  const paintable = !!part && part.width > 0 && part.height > 0 && (all.length > 0 || !!translated);
+
+  // Si la región se mueve o cambia de tamaño, lo leído ya no le corresponde.
+  useEffect(forget, [region?.x, region?.y, region?.width, region?.height]);
 
   useLayoutEffect(() => {
     if (!paintable || !layer.current || !image.current) return;
@@ -197,7 +270,16 @@ export function Overlay({ index }: { index: number }) {
       ...item,
       points: item.points.map(([x, y]) => [x - monitor!.x, y - monitor!.y] as Point),
     }));
-    render(layer.current.getContext("2d")!, base.current, here, part!);
+    let under = base.current;
+    if (translated) {
+      under = document.createElement("canvas");
+      under.width = monitor!.width;
+      under.height = monitor!.height;
+      const context = under.getContext("2d")!;
+      context.drawImage(base.current, 0, 0);
+      context.drawImage(translated, region!.x - monitor!.x, region!.y - monitor!.y);
+    }
+    render(layer.current.getContext("2d")!, under, here, part!);
   });
 
   useLayoutEffect(() => {
@@ -252,7 +334,7 @@ export function Overlay({ index }: { index: number }) {
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         if (tool && selection?.pending) return draw(event);
-        if (items.length) return; // con dibujos, la región solo se suelta con Esc
+        if (items.length || result || busy) return; // así, la región solo se suelta con Esc
         pressed.current = true;
         event.currentTarget.setPointerCapture(event.pointerId);
         void invoke("pointer", { phase: "down" });
@@ -356,7 +438,20 @@ export function Overlay({ index }: { index: number }) {
           <button className="tool" onClick={() => share(items.slice(0, -1))} disabled={!items.length} title="Deshacer (Ctrl+Z)">
             ↶
           </button>
-          <button className="primary" onClick={() => done(false, false)} title="Copiar (Enter)">
+          <button onClick={() => void quick("read")} disabled={!!busy} title="Leer el texto y copiarlo (T)">
+            Leer texto
+          </button>
+          <button
+            onClick={() => (translated ? forget() : void quick("translate"))}
+            disabled={!!busy}
+            title="Traducir al español (Ctrl+Z)"
+          >
+            {translated ? "Original" : "Traducir"}
+          </button>
+          <button onClick={() => void quick("lens")} disabled={!!busy} title="Buscar la imagen con Google Lens (L)">
+            Lens
+          </button>
+          <button className="primary" onClick={() => done(false, false)} title="Copiar la imagen (Enter o Ctrl+C)">
             Copiar
           </button>
           <button onClick={() => done(true, false)} title="Guardar (Ctrl+S)">
@@ -370,7 +465,29 @@ export function Overlay({ index }: { index: number }) {
           </button>
         </div>
       )}
-      {problem && <div className="hint">{problem}</div>}
+      {(busy || problem) && <div className="hint">{busy || problem}</div>}
+      {result && bar && box && (
+        <div
+          className="reading"
+          style={
+            innerWidth - box.left - box.width > 360
+              ? { left: box.left + box.width + 12, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+              : box.left > 360
+                ? { left: box.left - 352, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+                : { right: 12, top: 56 }
+          }
+          onPointerDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          <header>
+            <b>{result.image ? "Traducción" : "Texto leído"}</b>
+            <button onClick={() => copyText(result.text)} title="Ctrl+C">Copiar texto</button>
+            <button onClick={forget} aria-label="Cerrar" title="Esc">✕</button>
+          </header>
+          <p>{result.text}</p>
+          {result.notice && <small>{result.notice}</small>}
+        </div>
+      )}
       {!selection?.dragging && !selection?.pending && (
         <div className="hint">Arrastra · clic: ventana · Enter monitor · A todo · R repetir · C color · Esc salir</div>
       )}
