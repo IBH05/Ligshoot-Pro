@@ -97,7 +97,7 @@ def _translate(blocks, target, offline, cloud, notices):
         except azure.AzureError as exc:
             log.warning("Traducción con Azure: %s", exc)
             notices.append(f"Azure no tradujo ({exc}); se usó el traductor de siempre")
-    return image_translation.translate_blocks(blocks, target, offline)
+    return image_translation.translate_blocks(blocks, target, offline, notices=notices)
 
 
 def handle(request, payload):
@@ -148,7 +148,7 @@ def handle(request, payload):
             raise RuntimeError("No se detectó texto")
         changed = _translate(blocks, request.get("target", "es"), offline, cloud, notices)
         if not changed:
-            raise RuntimeError("No hay nada que traducir a ese idioma")
+            raise RuntimeError(" · ".join(notices) or "No hay nada que traducir a ese idioma")
         placed = ([], [])
         image = translate_render.render(base, changed, placed)
         areas = [QRectF(*block.box) for block in changed]

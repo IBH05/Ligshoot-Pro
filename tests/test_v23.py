@@ -13,7 +13,7 @@ from PyQt6.QtCore import Qt  # noqa: E402
 
 from test_v22 import OverlayCase, app  # noqa: E402  (prepara también sys.path)
 
-from core import image_translation, ocr_engine, privacy, translator  # noqa: E402
+from core import image_translation, ocr_engine, offline_translation, privacy, translator  # noqa: E402
 
 LINE = ("Please update your payment method", (20, 20, 250, 18))
 
@@ -82,6 +82,29 @@ class TestDamagedLiterals(unittest.TestCase):
 
         self.assertEqual(self.translated("write ana@a.com today", reply),
                          "<write> ana@a.com <today>")
+
+
+class TestOfflineMixedLanguages(unittest.TestCase):
+    def translate(self, texts, notices):
+        blocks = [image_translation.Block([(t, (0, i * 20, 90, 18))])
+                  for i, t in enumerate(texts)]
+        with mock.patch.object(offline_translation, "installed", lambda *_: True), \
+                mock.patch.object(offline_translation, "translate",
+                                  lambda text, _: "ES " + text):
+            image_translation.translate_blocks(blocks, "es", offline=True,
+                                               notices=notices)
+        return [block.translation for block in blocks]
+
+    def test_other_alphabets_are_left_and_reported(self):
+        notices = []
+        translated = self.translate(["Open the settings", "Прошивка модуля"], notices)
+        self.assertEqual(translated, ["ES Open the settings", ""])
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Sin traducir 1 párrafo", notices[0])
+
+    def test_only_other_alphabets_is_still_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "hace falta conexión"):
+            self.translate(["Прошивка модуля"], [])
 
 
 class TestCyrillic(unittest.TestCase):

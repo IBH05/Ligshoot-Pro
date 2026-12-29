@@ -90,7 +90,8 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
 - **Leer texto** (`T`): copia el texto y lo muestra al lado. Lee letra latina, china,
   japonesa y cirílica.
 - **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción al español sobre la región;
-  otra vez, vuelve al original. Sin internet solo se traduce desde inglés.
+  otra vez, vuelve al original. Sin internet solo se traduce desde inglés; lo que esté en otro alfabeto
+  se deja como está y se avisa.
 - **Lens** (`L`): manda la región a Google Lens en el navegador.
 
 `Ctrl+C` copia el texto leído o traducido; sin él, la imagen.

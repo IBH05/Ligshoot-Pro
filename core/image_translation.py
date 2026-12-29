@@ -95,37 +95,54 @@ def _around_literals(text, target, offline):
     return " ".join(part for pair in zip(pieces, literals) for part in pair if part)
 
 
-def _by_language(texts, target, offline):
+def _by_language(texts, target, offline, notices):
     """Traduce juntos solo los textos que parecen del mismo idioma.
 
     El servicio detecta un idioma por petición: con ruso e inglés mezclados
-    dejaba uno sin traducir.
+    dejaba uno sin traducir. Lo que está en otro alfabeto y no se puede
+    traducir (sin internet) se deja como está y se dice en `notices`.
     """
     groups = {}
     for i, text in enumerate(texts):
         key = (translator.foreign(text), offline_translation.language_of(text))
         groups.setdefault(key, []).append(i)
-    results = [""] * len(texts)
-    for indexes in groups.values():
+    results = list(texts)
+    done, skipped, problem = 0, 0, None
+    for (foreign, _language), indexes in groups.items():
         batch = [texts[i] for i in indexes]
-        found = translator.translate("\n".join(batch), target, offline).split("\n")
-        if len(found) != len(batch):        # el servicio unió o partió líneas
-            found = [translator.translate(t, target, offline) for t in batch]
+        try:
+            found = translator.translate("\n".join(batch), target, offline).split("\n")
+            if len(found) != len(batch):    # el servicio unió o partió líneas
+                found = [translator.translate(t, target, offline) for t in batch]
+        except RuntimeError as exc:
+            if not foreign:
+                raise
+            skipped, problem = skipped + len(batch), exc
+            continue
+        done += 1
         for i, result in zip(indexes, found):
             results[i] = result
+    if problem:
+        if not done:
+            raise problem
+        if notices is not None:
+            what = "1 párrafo" if skipped == 1 else f"{skipped} párrafos"
+            notices.append(f"Sin traducir {what}: {problem}")
     return results
 
 
-def translate_blocks(blocks, target, offline=False, provider=None):
+def translate_blocks(blocks, target, offline=False, provider=None, notices=None):
     """Rellena `translation` y devuelve solo los bloques que cambian.
 
     `provider` (lista de textos -> lista) sustituye al traductor de siempre.
+    En `notices` se apunta lo que haya quedado sin traducir.
     """
     wanted = [b for b in blocks if translatable(b.text)]
     if not wanted:
         return []
     texts = [b.text for b in wanted]
-    results = provider(texts) if provider else _by_language(texts, target, offline)
+    results = (provider(texts) if provider
+               else _by_language(texts, target, offline, notices))
     changed = []
     for block, result in zip(wanted, results):
         result = _restore_damaged(block.text, keep_literals(block.text, result))

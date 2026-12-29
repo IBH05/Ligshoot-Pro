@@ -92,15 +92,18 @@ def toggle_translation(canvas, settings, notify, changed=lambda: None):
         blocks = image_translation.group_blocks(found["segments"])
         if not blocks:
             return None
-        return found, image_translation.translate_blocks(blocks, target, offline)
+        notices = []
+        translated = image_translation.translate_blocks(blocks, target, offline,
+                                                        notices=notices)
+        return found, translated, notices
 
     def done(result):
         if result is None:
             notify("No se detectó texto")
             return
-        found, blocks = result
+        found, blocks, notices = result
         if not blocks:
-            notify("No hay nada que traducir a ese idioma")
+            notify(" · ".join(notices) or "No hay nada que traducir a ese idioma")
             return
         placed = ([], [])
         translated = translate_render.render(base, blocks, placed)
@@ -117,7 +120,7 @@ def toggle_translation(canvas, settings, notify, changed=lambda: None):
         canvas.translation = (target, base, translated)
         canvas.undo_stack.push(ReplaceBase(canvas, translated, text="Traducir"))
         canvas.set_tool("textsel")          # la traducción queda seleccionable
-        notify("Traducido · arrastra para seleccionar")
+        notify(" · ".join(["Traducido · arrastra para seleccionar", *notices]))
         changed()
 
     _run(canvas, notify, "Traduciendo…", work, done)
