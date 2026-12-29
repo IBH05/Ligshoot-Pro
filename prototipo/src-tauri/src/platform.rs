@@ -67,29 +67,34 @@ mod system {
         }
     }
 
-    /// Pulsa Ctrl+`letra` en la ventana de delante.
-    pub fn press_with_ctrl(letter: u8) -> Result<(), String> {
-        let key = |code: VIRTUAL_KEY, up: bool| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: code,
-                    dwFlags: if up {
-                        KEYEVENTF_KEYUP
-                    } else {
-                        Default::default()
+    /// Pulsa una combinación (códigos de tecla virtual) en la ventana de delante.
+    pub fn press(chord: &[u16]) -> Result<(), String> {
+        let key = |code: u16, up: bool| {
+            let mut flags = KEYBD_EVENT_FLAGS::default();
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            // Las de desplazamiento (RePág a Abajo) son «extendidas»: sin esto,
+            // con Bloq Num, Mayús+Inicio no selecciona.
+            if (VK_PRIOR.0..=VK_DOWN.0).contains(&code) {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(code),
+                        dwFlags: flags,
+                        ..Default::default()
                     },
-                    ..Default::default()
                 },
-            },
+            }
         };
-        let letter = VIRTUAL_KEY(u16::from(letter));
-        let keys = [
-            key(VK_CONTROL, false),
-            key(letter, false),
-            key(letter, true),
-            key(VK_CONTROL, true),
-        ];
+        let keys: Vec<INPUT> = chord
+            .iter()
+            .map(|&code| key(code, false))
+            .chain(chord.iter().rev().map(|&code| key(code, true)))
+            .collect();
         // SAFETY: el vector vive durante la llamada y el tamaño es el de INPUT.
         let sent = unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
         if sent as usize == keys.len() {
@@ -319,7 +324,7 @@ mod system {
 
     pub fn wait_keys_released() {}
 
-    pub fn press_with_ctrl(_letter: u8) -> Result<(), String> {
+    pub fn press(_chord: &[u16]) -> Result<(), String> {
         Err("Solo en Windows".into())
     }
 
@@ -345,8 +350,8 @@ mod system {
 }
 
 pub use system::{
-    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press_with_ctrl,
-    set_cursor, set_start_with_system, starts_with_system, wait_keys_released, windows,
+    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press, set_cursor,
+    set_start_with_system, starts_with_system, wait_keys_released, windows,
 };
 
 /// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro

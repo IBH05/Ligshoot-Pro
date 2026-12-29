@@ -63,6 +63,11 @@ Selecciona texto en cualquier programa y pulsa **Ctrl+Alt+C** (o «Corregir text
 seleccionado» en el menú de la isla). Se abre una ventana con las faltas subrayadas;
 «Reemplazar» deja el texto corregido donde estaba. Desde la bandeja se abre en blanco.
 
+**Corrección rápida (F8):** corrige en el sitio, sin ventana, la selección o la línea
+desde el principio hasta el cursor. Aplica la primera sugerencia de cada falta, así
+que conviene mirar el resultado; se deshace con Ctrl+Z. La app no vigila el teclado.
+F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo en Ajustes.
+
 - Revisa español e inglés **en tu equipo, sin internet y sin límites**, con el motor de
   código abierto de [LanguageTool](https://github.com/languagetool-org/languagetool)
   (LGPL 2.1; sus `.jar` van sueltos en `corrector/lib`). No incluye el parafraseo ni las

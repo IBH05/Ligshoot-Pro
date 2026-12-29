@@ -799,6 +799,7 @@ struct SettingsView {
     after_capture: settings::After,
     speller: bool,
     correct_hotkey: String,
+    quick_hotkey: String,
     dictionary: Vec<String>,
 }
 
@@ -812,6 +813,7 @@ struct Change {
     after_capture: Option<settings::After>,
     speller: Option<bool>,
     correct_hotkey: Option<String>,
+    quick_hotkey: Option<String>,
     forget_word: Option<String>,
     #[serde(default)]
     default_dir: bool,
@@ -829,6 +831,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         after_capture: current.after_capture,
         speller: current.speller,
         correct_hotkey: current.correct_hotkey,
+        quick_hotkey: current.quick_hotkey,
         dictionary: current.dictionary,
     })
 }
@@ -874,22 +877,30 @@ fn change_hotkey(
     Ok(())
 }
 
-/// Activa o suelta el atajo del corrector según los ajustes.
+/// Activa o suelta los atajos del corrector según los ajustes.
 fn apply_speller(app: &AppHandle) -> Result<(), String> {
     let current = config(app);
-    let key = settings::check_hotkey(&current.correct_hotkey)?;
     let keys = app.global_shortcut();
-    if current.speller && !keys.is_registered(key) {
-        keys.register(key).map_err(|_| {
-            format!(
-                "{} ya lo usa Windows u otro programa",
-                current.correct_hotkey
-            )
-        })?;
-    } else if !current.speller && keys.is_registered(key) {
-        let _ = keys.unregister(key);
+    let mut taken = Vec::new();
+    // Uno ocupado no deja sin registrar el otro.
+    for text in [&current.correct_hotkey, &current.quick_hotkey] {
+        let key = settings::check_hotkey(text)?;
+        if current.speller && !keys.is_registered(key) {
+            if keys.register(key).is_err() {
+                taken.push(text.as_str());
+            }
+        } else if !current.speller && keys.is_registered(key) {
+            let _ = keys.unregister(key);
+        }
     }
-    Ok(())
+    if taken.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} ya lo usa Windows u otro programa",
+            taken.join(" y ")
+        ))
+    }
 }
 
 #[tauri::command]
@@ -916,6 +927,16 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
         } else {
             settings::check_hotkey(hotkey)?;
             update(&app, |s| s.correct_hotkey = hotkey.clone())?;
+        }
+    }
+    if let Some(hotkey) = &change.quick_hotkey {
+        let current = config(&app);
+        if current.speller {
+            let old = current.quick_hotkey;
+            change_hotkey(&app, hotkey, &old, |s, text| s.quick_hotkey = text)?;
+        } else {
+            settings::check_hotkey(hotkey)?;
+            update(&app, |s| s.quick_hotkey = hotkey.clone())?;
         }
     }
     if let Some(word) = &change.forget_word {
@@ -1069,12 +1090,18 @@ fn main() {
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let app = app.clone();
-                        let correct = settings::check_hotkey(&config(&app).correct_hotkey)
-                            .is_ok_and(|key| key == *shortcut);
+                        let current = config(&app);
+                        let is = |text: &str| {
+                            settings::check_hotkey(text).is_ok_and(|key| key == *shortcut)
+                        };
+                        let correct = is(&current.correct_hotkey);
+                        let quick = is(&current.quick_hotkey);
                         // La ventana de delante, antes de que nada cambie.
                         let front = platform::foreground_window();
                         std::thread::spawn(move || {
-                            if correct {
+                            if quick {
+                                speller::quick(&app, front);
+                            } else if correct {
                                 speller::open(&app, Some(front));
                             } else if let Err(error) = start_capture(&app) {
                                 fail(&app, &error);

@@ -581,6 +581,30 @@ try {
   await until("el portapapeles restaurado", async () => system("clipboardtext") === "", 5000);
   check(true, "el portapapeles queda como estaba");
   textbox.kill();
+
+  // Corrección rápida: sin selección, corrige la línea hasta el cursor.
+  const second = join(out, "caja-rapida.txt");
+  writeFileSync(second, "");
+  const quickbox = spawn("powershell", [...flags, "-Action", "textbox", "-X", "80", "-Y", "300", "-X2", "700", "-Y2", "40",
+    "-Text", "Manana vamos a el cine", "-Path", second], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((done, fail) => {
+    quickbox.stdout.once("data", done);
+    quickbox.once("exit", () => fail(new Error("No se abrió la caja de texto")));
+  });
+  await sleep(1000);
+  system("drag", { X: 400, Y: 315, X2: 400, Y2: 315 });
+  await sleep(300);
+  system("hotkey", { Text: "35" }); // Fin: cursor al final, nada seleccionado
+  system("clear");
+  system("hotkey", { Text: "119" }); // F8
+  await until("la línea corregida en su sitio", async () => readFileSync(second, "utf8").endsWith("vamos al cine"), 30000)
+    .catch((error) => {
+      console.log(`dato  la caja tiene: ${readFileSync(second, "utf8")}`);
+      throw error;
+    });
+  console.log(`dato  corregido con F8: ${readFileSync(second, "utf8")}`);
+  check(true, "F8 corrige la línea sin abrir ventana");
+  quickbox.kill();
   await tell("--correct 0");
   await until("el corrector en blanco desde la isla", async () => (await written()) === "", 8000);
   check(true, "el menú de la isla abre el corrector");

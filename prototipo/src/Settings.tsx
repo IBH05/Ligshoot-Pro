@@ -13,6 +13,7 @@ interface View {
   afterCapture: string;
   speller: boolean;
   correctHotkey: string;
+  quickHotkey: string;
   dictionary: string[];
 }
 
@@ -22,7 +23,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState("");
   // Qué atajo se está grabando.
-  const [recording, setRecording] = useState<"hotkey" | "correctHotkey" | null>(null);
+  const [recording, setRecording] = useState<"hotkey" | "correctHotkey" | "quickHotkey" | null>(null);
 
   const run = (command: string, args?: Record<string, unknown>) => {
     setError("");
@@ -142,7 +143,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
           </section>
           <section>
             <label htmlFor="speller">
-              <b>Corregir texto con un atajo</b>
+              <b>Corregir texto con atajos</b>
               <span>Selecciona texto en cualquier programa. Se revisa en tu equipo, sin internet.</span>
             </label>
             <span className="actions">
@@ -159,6 +160,21 @@ export function Settings({ onBack }: { onBack: () => void }) {
                 onChange={(e) => change({ speller: e.target.checked })}
               />
             </span>
+          </section>
+          <section>
+            <div>
+              <b>Corrección rápida</b>
+              <span>Corrige en el sitio la selección o la línea hasta el cursor. Se deshace con Ctrl+Z.</span>
+            </div>
+            <button
+              className="field"
+              aria-label="Atajo de corrección rápida"
+              disabled={!view.speller}
+              onClick={() => setRecording(recording ? null : "quickHotkey")}
+              onBlur={() => setRecording(null)}
+            >
+              {recording === "quickHotkey" ? "Pulsa la combinación…" : <kbd>{view.quickHotkey}</kbd>}
+            </button>
           </section>
           {view.dictionary.length > 0 && (
             <section>

@@ -37,6 +37,14 @@ impl Drop for Engine {
     }
 }
 
+// Teclas virtuales de Windows.
+const CTRL: u16 = 0x11;
+const SHIFT: u16 = 0x10;
+const HOME: u16 = 0x24;
+const RIGHT: u16 = 0x27;
+const C: u16 = b'C' as u16;
+const V: u16 = b'V' as u16;
+
 /// `corrector\` junto a la app; en desarrollo, lo compilado en el repositorio.
 fn folder() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -118,6 +126,8 @@ pub struct Selection {
 pub struct Shared {
     engine: Mutex<Option<(Engine, Instant)>>,
     selection: Mutex<Selection>,
+    /// Una corrección rápida a la vez.
+    quick: Mutex<()>,
 }
 
 impl Shared {
@@ -179,6 +189,19 @@ fn restore(clipboard: &mut arboard::Clipboard, saved: Saved) {
     }
 }
 
+/// Ctrl+C y lo que deje en el portapapeles; vacío si no había nada elegido.
+fn copy_selection(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
+    let _ = clipboard.clear();
+    platform::press(&[CTRL, C])?;
+    let start = Instant::now();
+    let mut text = String::new();
+    while text.is_empty() && start.elapsed() < COPY_WAIT {
+        sleep(Duration::from_millis(30));
+        text = clipboard.get_text().unwrap_or_default();
+    }
+    Ok(text)
+}
+
 /// Copia lo seleccionado en `target` sin perder lo que hubiera copiado.
 fn grab(target: isize) -> Result<String, String> {
     platform::wait_keys_released();
@@ -186,16 +209,130 @@ fn grab(target: isize) -> Result<String, String> {
     sleep(Duration::from_millis(60));
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     let saved = take(&mut clipboard);
-    let _ = clipboard.clear();
-    platform::press_with_ctrl(b'C')?;
-    let start = Instant::now();
-    let mut text = String::new();
-    while text.is_empty() && start.elapsed() < COPY_WAIT {
-        sleep(Duration::from_millis(30));
-        text = clipboard.get_text().unwrap_or_default();
-    }
+    let text = copy_selection(&mut clipboard);
     restore(&mut clipboard, saved);
-    Ok(text)
+    text
+}
+
+/// Sin selección, editores como VS Code copian la línea entera con su salto.
+fn is_line_copy(text: &str) -> bool {
+    text.ends_with('\n') && text.matches('\n').count() == 1
+}
+
+/// Selecciona desde el cursor hasta el principio de la línea y lo copia.
+fn select_line(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
+    platform::press(&[SHIFT, HOME])?;
+    sleep(Duration::from_millis(50));
+    let text = copy_selection(clipboard)?;
+    Ok(if is_line_copy(&text) {
+        String::new()
+    } else {
+        text
+    })
+}
+
+/// El texto con la primera sugerencia de cada falta, de atrás adelante.
+fn apply_first(text: &str, matches: &Value) -> String {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    let mut found: Vec<(usize, usize, &str)> = matches
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let at = |name: &str| Some(m[name].as_u64()? as usize);
+            let replacement = m["replacements"].get(0)?.as_str()?;
+            Some((at("from")?, at("to")?, replacement))
+        })
+        .collect();
+    found.sort_by_key(|&(from, _, _)| std::cmp::Reverse(from));
+    let mut limit = units.len();
+    for (from, to, replacement) in found {
+        // Las que se pisan con una ya cambiada se dejan.
+        if from <= to && to <= limit {
+            units.splice(from..to, replacement.encode_utf16());
+            limit = from;
+        }
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn review(app: &AppHandle, text: &str, lang: &str) -> Result<Value, String> {
+    let mut answer = app
+        .state::<Shared>()
+        .check(&json!({"text": text, "lang": lang}))?;
+    if answer["ok"] != true {
+        let error = answer["error"].as_str().unwrap_or("Falló el corrector");
+        return Err(error.to_owned());
+    }
+    forgive(&mut answer, text, &crate::config(app).dictionary);
+    Ok(answer)
+}
+
+fn fix_in_place(
+    app: &AppHandle,
+    clipboard: &mut arboard::Clipboard,
+    target: isize,
+) -> Result<(), String> {
+    let chosen = copy_selection(clipboard)?;
+    let line = chosen.is_empty() || is_line_copy(&chosen);
+    let original = if line {
+        let text = select_line(clipboard)?;
+        if text.is_empty() {
+            return Ok(());
+        }
+        // La revisión puede tardar: sin selección, lo que se siga escribiendo no la pisa.
+        platform::press(&[RIGHT])?;
+        text
+    } else {
+        chosen
+    };
+    let fixed = apply_first(&original, &review(app, &original, "auto")?["matches"]);
+    if fixed == original {
+        return Ok(());
+    }
+    // Solo se pega si sigue habiendo exactamente lo que se revisó.
+    if platform::foreground_window() != target {
+        return Err("se cambió de ventana antes de corregir".into());
+    }
+    let now = if line {
+        select_line(clipboard)?
+    } else {
+        copy_selection(clipboard)?
+    };
+    if now != original {
+        if line && !now.is_empty() {
+            platform::press(&[RIGHT])?;
+        }
+        return Err("el texto cambió mientras se revisaba".into());
+    }
+    clipboard.set_text(fixed).map_err(|e| e.to_string())?;
+    platform::press(&[CTRL, V])?;
+    sleep(PASTE_WAIT);
+    Ok(())
+}
+
+/// Corrige sin ventana la selección o, sin ella, la línea hasta el cursor.
+/// Se deshace con el Ctrl+Z del propio programa.
+pub fn quick(app: &AppHandle, target: isize) {
+    if target == 0 || platform::is_console(target) {
+        return;
+    }
+    let state = app.state::<Shared>();
+    let Ok(_busy) = state.quick.try_lock() else {
+        return;
+    };
+    platform::wait_keys_released();
+    let done = arboard::Clipboard::new()
+        .map_err(|e| e.to_string())
+        .and_then(|mut clipboard| {
+            let saved = take(&mut clipboard);
+            let done = fix_in_place(app, &mut clipboard, target);
+            restore(&mut clipboard, saved);
+            done
+        });
+    if let Err(error) = done {
+        log::write(&format!("corrección rápida: {error}"));
+    }
 }
 
 fn show(app: &AppHandle) -> tauri::Result<()> {
@@ -286,16 +423,7 @@ pub async fn speller_selection(app: AppHandle) -> Selection {
 #[tauri::command]
 pub async fn speller_check(app: AppHandle, text: String, lang: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut answer = app
-            .state::<Shared>()
-            .check(&json!({"text": text, "lang": lang}))
-            .inspect_err(|error| log::write(&format!("corrector: {error}")))?;
-        if answer["ok"] != true {
-            let error = answer["error"].as_str().unwrap_or("Falló el corrector");
-            return Err(error.to_owned());
-        }
-        forgive(&mut answer, &text, &crate::config(&app).dictionary);
-        Ok(answer)
+        review(&app, &text, &lang).inspect_err(|error| log::write(&format!("corrector: {error}")))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -322,7 +450,7 @@ pub async fn speller_replace(app: AppHandle, text: String) -> Result<(), String>
             }
             return Err("No se pudo volver al programa: el texto queda copiado".into());
         }
-        platform::press_with_ctrl(b'V')?;
+        platform::press(&[CTRL, V])?;
         sleep(PASTE_WAIT);
         restore(&mut clipboard, saved);
         Ok(())
@@ -355,6 +483,24 @@ pub async fn speller_learn(app: AppHandle, word: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_fix_takes_the_first_suggestion_of_each() {
+        // El emoji ocupa dos unidades, como en el motor.
+        let matches = json!([
+            {"from": 3, "to": 7, "replacements": ["al", "el"]},
+            {"from": 8, "to": 14, "replacements": []},
+            {"from": 15, "to": 21, "replacements": ["mañana"]},
+            {"from": 5, "to": 7, "replacements": ["él"]},
+        ]);
+        assert_eq!(
+            apply_first("😀 a el cine!! manana", &matches),
+            "😀 a él cine!! mañana"
+        );
+        assert!(is_line_copy("toda la línea\r\n"));
+        assert!(!is_line_copy("dos\nlíneas\n"));
+        assert!(!is_line_copy("algo"));
+    }
 
     #[test]
     fn known_words_are_not_misspellings() {

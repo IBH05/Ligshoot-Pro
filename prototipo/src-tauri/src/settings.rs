@@ -8,6 +8,7 @@ use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+X";
 pub const DEFAULT_CORRECT_HOTKEY: &str = "Ctrl+Alt+C";
+pub const DEFAULT_QUICK_HOTKEY: &str = "F8";
 const MAX_HISTORY: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,8 @@ pub struct Settings {
     /// El atajo del corrector está activo.
     pub speller: bool,
     pub correct_hotkey: String,
+    /// Corrige en el sitio, sin ventana.
+    pub quick_hotkey: String,
     /// Palabras que el corrector da por buenas.
     pub dictionary: Vec<String>,
 }
@@ -38,6 +41,7 @@ impl Default for Settings {
             after_capture: After::default(),
             speller: true,
             correct_hotkey: DEFAULT_CORRECT_HOTKEY.into(),
+            quick_hotkey: DEFAULT_QUICK_HOTKEY.into(),
             dictionary: Vec::new(),
         }
     }
@@ -99,6 +103,9 @@ pub fn load(path: &Path) -> Settings {
     if check_hotkey(&settings.correct_hotkey).is_err() {
         settings.correct_hotkey = DEFAULT_CORRECT_HOTKEY.into();
     }
+    if check_hotkey(&settings.quick_hotkey).is_err() {
+        settings.quick_hotkey = DEFAULT_QUICK_HOTKEY.into();
+    }
     settings.history_limit = settings.history_limit.min(MAX_HISTORY);
     settings
 }
@@ -156,6 +163,7 @@ mod tests {
             after_capture: After::Quiet,
             speller: false,
             correct_hotkey: "Alt+F8".into(),
+            quick_hotkey: "F4".into(),
             dictionary: vec!["Ligshoot".into()],
         };
         save(&path, &chosen).unwrap();
