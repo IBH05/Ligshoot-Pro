@@ -28,8 +28,8 @@ class Fixes(unittest.TestCase):
         self.assertEqual(seen, ["Unlimited storage"])
 
     def test_unknown_capital_is_not_filled_with_the_source_word(self):
-        result, seen = self.translate("Index of files", ["▁ <unk> ndice"])
-        self.assertEqual(result, "▁ Índice")
+        result, seen = self.translate("Index of files", ["<unk> ndice"])
+        self.assertEqual(result, "Índice")
         self.assertEqual(len(seen), 1)
 
     def test_other_unknowns_are_still_copied_from_the_source(self):
