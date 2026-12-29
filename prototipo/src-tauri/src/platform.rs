@@ -67,33 +67,31 @@ mod system {
         }
     }
 
-    /// Pulsa una combinación (códigos de tecla virtual) en la ventana de delante.
-    pub fn press(chord: &[u16]) -> Result<(), String> {
-        let key = |code: u16, up: bool| {
-            let mut flags = KEYBD_EVENT_FLAGS::default();
-            if up {
-                flags |= KEYEVENTF_KEYUP;
-            }
-            // Las de desplazamiento (RePág a Abajo) son «extendidas»: sin esto,
-            // con Bloq Num, Mayús+Inicio no selecciona.
-            if (VK_PRIOR.0..=VK_DOWN.0).contains(&code) {
-                flags |= KEYEVENTF_EXTENDEDKEY;
-            }
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(code),
-                        dwFlags: flags,
-                        ..Default::default()
-                    },
-                },
-            }
-        };
-        let keys: Vec<INPUT> = chord
+    /// Envía pulsaciones y sueltas (código de tecla virtual, suelta) a la ventana de delante.
+    fn send(strokes: &[(u16, bool)]) -> Result<(), String> {
+        let keys: Vec<INPUT> = strokes
             .iter()
-            .map(|&code| key(code, false))
-            .chain(chord.iter().rev().map(|&code| key(code, true)))
+            .map(|&(code, up)| {
+                let mut flags = KEYBD_EVENT_FLAGS::default();
+                if up {
+                    flags |= KEYEVENTF_KEYUP;
+                }
+                // Las de desplazamiento (RePág a Abajo) son «extendidas»: sin esto,
+                // con Bloq Num, Mayús+Inicio no selecciona.
+                if (VK_PRIOR.0..=VK_DOWN.0).contains(&code) {
+                    flags |= KEYEVENTF_EXTENDEDKEY;
+                }
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VIRTUAL_KEY(code),
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                }
+            })
             .collect();
         // SAFETY: el vector vive durante la llamada y el tamaño es el de INPUT.
         let sent = unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
@@ -102,6 +100,23 @@ mod system {
         } else {
             Err("Windows no dejó enviar las teclas a ese programa".into())
         }
+    }
+
+    /// Pulsa una combinación.
+    pub fn press(chord: &[u16]) -> Result<(), String> {
+        let down = chord.iter().map(|&code| (code, false));
+        let up = chord.iter().rev().map(|&code| (code, true));
+        send(&down.chain(up).collect::<Vec<_>>())
+    }
+
+    /// Pulsa `key` varias veces con `held` mantenida.
+    pub fn press_times(held: u16, key: u16, times: usize) -> Result<(), String> {
+        let mut strokes = vec![(held, false)];
+        for _ in 0..times {
+            strokes.extend([(key, false), (key, true)]);
+        }
+        strokes.push((held, true));
+        send(&strokes)
     }
 
     pub fn set_cursor((x, y): (i32, i32)) {
@@ -324,6 +339,10 @@ mod system {
 
     pub fn wait_keys_released() {}
 
+    pub fn press_times(_held: u16, _key: u16, _times: usize) -> Result<(), String> {
+        Err("Solo en Windows".into())
+    }
+
     pub fn press(_chord: &[u16]) -> Result<(), String> {
         Err("Solo en Windows".into())
     }
@@ -350,8 +369,8 @@ mod system {
 }
 
 pub use system::{
-    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press, set_cursor,
-    set_start_with_system, starts_with_system, wait_keys_released, windows,
+    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press, press_times,
+    set_cursor, set_start_with_system, starts_with_system, wait_keys_released, windows,
 };
 
 /// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro

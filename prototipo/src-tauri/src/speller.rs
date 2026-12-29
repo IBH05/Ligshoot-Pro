@@ -231,6 +231,12 @@ fn select_line(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
     })
 }
 
+/// Deshace lo seleccionado con `select_line` y deja el cursor donde estaba.
+/// Flecha derecha no vale: en las cajas clásicas de Windows lo deja al principio.
+fn unselect(text: &str) -> Result<(), String> {
+    platform::press_times(SHIFT, RIGHT, text.chars().count())
+}
+
 /// El texto con la primera sugerencia de cada falta, de atrás adelante.
 fn apply_first(text: &str, matches: &Value) -> String {
     let mut units: Vec<u16> = text.encode_utf16().collect();
@@ -291,7 +297,7 @@ fn fix_in_place(
             return Ok(());
         }
         // La revisión puede tardar: sin selección, lo que se siga escribiendo no la pisa.
-        platform::press(&[RIGHT])?;
+        unselect(&text)?;
         text
     } else {
         chosen
@@ -311,7 +317,7 @@ fn fix_in_place(
     };
     if now != original {
         if line && !now.is_empty() {
-            platform::press(&[RIGHT])?;
+            unselect(&now)?;
         }
         return Err("el texto cambió mientras se revisaba".into());
     }
