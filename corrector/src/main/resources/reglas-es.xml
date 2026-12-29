@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Errores frecuentes al teclear que el motor no detecta. -->
+<rules lang="es">
+  <category id="QUICKSNAP" name="Errores frecuentes">
+    <rule id="AHI_HAY" name="ahí por hay">
+      <pattern>
+        <marker><token regexp="yes">ahi|ahí|ay</token></marker>
+        <token regexp="yes">un|una|unos|unas|mucho|mucha|muchos|muchas|tiempo</token>
+      </pattern>
+      <message>Del verbo haber se escribe <suggestion>hay</suggestion>.</message>
+    </rule>
+    <rule id="PORQUE_PREGUNTA" name="porque en una pregunta">
+      <pattern>
+        <token postag="SENT_START"/>
+        <token min="0">¿</token>
+        <marker><token regexp="yes">porque|porqué</token></marker>
+        <token min="1" max="12" regexp="yes">[^.!?]+</token>
+        <token>?</token>
+      </pattern>
+      <message>Al preguntar se escribe <suggestion><match no="3" case_conversion="preserve" regexp_match="(?iu).+" regexp_replace="por qué"/></suggestion>.</message>
+    </rule>
+  </category>
+</rules>

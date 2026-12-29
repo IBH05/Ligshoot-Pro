@@ -7,6 +7,7 @@ Se descargan de una versión fija y se comprueba la huella de cada archivo.
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import threading
@@ -33,6 +34,10 @@ MODELS = {
                "target.spm": "e8ba58a95c4029a5c5a16c43f6784ee30fe197a1766bf2dbacc9f9b255f9361e"}),
 }
 MODEL_MB = 235      # cada sentido
+# En CPU Intel, CTranslate2 usa MKL y ocupa casi 1 GB más (2,3 frente a 1,4 GB
+# de máximo en las mediciones) sin traducir más rápido; en AMD ya no lo usa.
+# Se lee al cargar la librería, así que va antes de importarla.
+os.environ.setdefault("CT2_USE_MKL", "0")
 NAMES = {"es": "inglés → español", "en": "español → inglés"}
 # Los modelos traducen frase a frase: varias juntas pueden perder alguna.
 _SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÁÉÍÓÚÑ¿¡\"'])")
@@ -44,6 +49,22 @@ _WORDS = {
                     "be it not from was were will can".split()),
 }
 _PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
+# Al vocabulario de en→es le faltan «Ú», «Í» y «Ó»: «Última» salía «ltima».
+_STUBS = r"(ltim[oa]s?|nic[oa]s?|til(?:es)?|ndices?|tems?|ptim[oa]s?|rgan[oa]s?)\b"
+_LOST_CAPITAL = re.compile(r"(^|[.!?¿¡:«\"(]\s*)" + _STUBS)
+_STUB = re.compile(_STUBS)
+_CAPITALS = {"l": "Ú", "n": "Ú", "t": "Ú", "p": "Ó", "r": "Ó"}
+# Viñetas y numeración: el modelo las pierde; se apartan y se reponen.
+_BULLET = re.compile(r"^((?:[•·▪●◦‣*–-]|\d{1,2}[.)])\s+)")
+# Textos sueltos de interfaz que sin contexto salen mal (línea entera).
+_GLOSSARY = {
+    "es": {"learn more": "Más información", "out of stock": "Agotado"},
+    "en": {"configuración": "Settings", "ajustes": "Settings"},
+}
+# Términos que se traducen literalmente: (está en el origen, lo que sale, lo correcto).
+_TERMS = {"es": [("pull request", "solicitud de retiro", "pull request"),
+                 ("pull request", "solicitud de extracción", "pull request")],
+          "en": []}
 _loaded = {}
 _lock = threading.Lock()
 
@@ -127,26 +148,81 @@ def _pending(lines, target):
             for line, guess in zip(lines, guesses)]
 
 
+def _restore_capitals(text):
+    def capital(match):
+        word = match.group(2)
+        letter = "Í" if word.startswith(("ndice", "tem")) else _CAPITALS[word[0]]
+        return match.group(1) + letter + word
+    return _LOST_CAPITAL.sub(capital, text)
+
+
+def _unexplained(tokens):
+    """¿Hay una ficha desconocida que no sea una de esas mayúsculas?"""
+    return any(token == "<unk>" and not _STUB.match("".join(tokens[i + 1:i + 2]).lstrip("▁"))
+               for i, token in enumerate(tokens))
+
+
+def _run(translator, batch):
+    """Las fichas traducidas de cada frase.
+
+    Copiar del original lo desconocido pone la palabra inglesa delante de
+    «ndice»: solo se hace cuando no es una mayúscula que se sabe reponer.
+    """
+    def ask(sentences, copy):
+        return [r.hypotheses[0] for r in translator.translate_batch(
+            sentences, beam_size=4, replace_unknowns=copy)]
+
+    found = ask(batch, False)
+    again = [i for i, tokens in enumerate(found) if _unexplained(tokens)]
+    if again:
+        for i, tokens in zip(again, ask([batch[i] for i in again], True)):
+            found[i] = tokens
+    return [[t for t in tokens if t != "<unk>"] for tokens in found]
+
+
+def _finish(source, result, target):
+    """Arreglos sobre lo que devuelve el modelo."""
+    if target == "es":
+        result = _restore_capitals(result)
+    for term, wrong, right in _TERMS[target]:
+        if term in source.lower():
+            result = result.replace(wrong, right)
+    return result
+
+
 def translate(text, target="es"):
     """Traduce conservando las líneas; el origen es el idioma contrario."""
     original = [line.strip() for line in text.split("\n")]
     pending = _pending(original, target)
     if not any(pending):
         return text
+    bullets = [_BULLET.match(line) for line in original]
+    bare = [line[m.end():] if m else line for line, m in zip(original, bullets)]
+    glossary = _GLOSSARY[target]
+    known = [glossary.get(line.lower()) if wanted else None
+             for line, wanted in zip(bare, pending)]
     # En mayúsculas el modelo se equivoca: se traduce en minúsculas.
     shouting = [line.isupper() and sum(c.isalpha() for c in line) > 3
-                for line in original]
-    lines = [_SENTENCE.split(line.capitalize() if loud else line) if wanted else []
-             for line, wanted, loud in zip(original, pending, shouting)]
-    with _lock:
-        translator, source, output = _load(target)
-        batch = [source.encode(s, out_type=str) + ["</s>"]
-                 for sentences in lines for s in sentences]
-        results = translator.translate_batch(batch, beam_size=4,
-                                             replace_unknowns=True)
-        translated = iter([output.decode(r.hypotheses[0]) for r in results])
+                for line in bare]
+    lines = [_SENTENCE.split(line.capitalize() if loud else line)
+             if wanted and not fixed else []
+             for line, wanted, loud, fixed in zip(bare, pending, shouting, known)]
+    translated = iter([])
+    if any(lines):
+        with _lock:
+            translator, source, output = _load(target)
+            batch = [source.encode(s, out_type=str) + ["</s>"]
+                     for sentences in lines for s in sentences]
+            translated = iter([output.decode(t) for t in _run(translator, batch)])
     done = []
-    for line, sentences, loud in zip(original, lines, shouting):
-        result = " ".join(next(translated) for _ in sentences) if sentences else line
-        done.append(result.upper() if loud and sentences else result)
+    for line, mark, sentences, loud, fixed in zip(original, bullets, lines, shouting, known):
+        if fixed:
+            result = fixed
+        elif sentences:
+            result = _finish(line, " ".join(next(translated) for _ in sentences), target)
+        else:
+            done.append(line)
+            continue
+        result = result.upper() if loud else result
+        done.append((mark.group(1) if mark else "") + result)
     return "\n".join(done)

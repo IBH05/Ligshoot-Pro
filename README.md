@@ -105,8 +105,8 @@ Guardar crea una copia `_editada`; **la captura original no se sobrescribe**.
 
 ## OCR, traducción y análisis
 
-- **OCR preciso** (predeterminado): PP-OCRv5 latino con OpenVINO, local. La primera vez descarga
-  sus modelos. Para otros alfabetos, elige un idioma en Ajustes (usa el de Windows).
+- **OCR preciso** (predeterminado): PP-OCRv6 con OpenVINO, local (latinos, chino y japonés; los
+  modelos vienen incluidos). Para otros alfabetos, elige un idioma en Ajustes (usa el de Windows).
 - **Traducción**: servicios no oficiales de Google. En Ajustes puedes descargar un
   dos modelos locales OPUS-MT *tc-big* de Helsinki-NLP (CC-BY-4.0), inglés ⇄
   español, de 235 MB cada uno, que actúan si la línea falla, o siempre.
@@ -136,8 +136,10 @@ tests/           Pruebas de lógica e interfaz
 
 Registro de errores: `%APPDATA%\QuickSnap\quicksnap.log`.
 
-`PLAN.md` describe las fases de la 2.0. `ANALISIS.md`, `new-modules.md` y
-`plan-implementacion.md` son notas de la versión 1.0.
+GitHub Actions ejecuta en Windows las pruebas de Python y de la isla en cada
+`push` y pull request (`.github/workflows/ci.yml`).
+
+`PLAN.md` describe las fases de la 2.0.
 
 ## Licencia
 

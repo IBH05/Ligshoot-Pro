@@ -1,0 +1,66 @@
+.editor {
+  position: fixed; inset: 0; display: grid;
+  grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 92px 1fr;
+}
+.editor header {
+  grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px;
+  border-bottom: 1px solid var(--line); background: var(--card);
+}
+.editor button:disabled { opacity: 0.35; cursor: default; }
+.editor .space { flex: 1; }
+.editor .group { display: flex; gap: 6px; margin-left: auto; }
+.editor select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.links { position: fixed; left: 104px; right: 12px; bottom: 56px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
+.links button { pointer-events: auto; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--card); border: 1px solid var(--accent); }
+.versions { grid-area: board; justify-self: center; align-self: start; z-index: 2; margin-top: 10px; display: flex; gap: 4px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0008; }
+.versions button.active { background: var(--accent); color: #fff; }
+.original { position: absolute; z-index: 1; max-width: 360px; width: max-content; padding: 8px 10px; font-size: 13px; line-height: 1.35; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 8px 24px #0009; pointer-events: none; }
+.textline, .textpick { position: absolute; pointer-events: none; border-radius: 2px; }
+.textline { background: #5b8cff1f; }
+.textpick { background: #5b8cff6b; }
+.editor .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #ffffff30; flex: none; }
+.editor .swatch.active { outline: 2px solid var(--text); outline-offset: 2px; }
+.editor input[type="range"] { width: 90px; margin-left: 8px; accent-color: var(--accent); }
+.editor nav {
+  grid-area: rail; display: grid; grid-template-columns: repeat(2, 40px); justify-content: center;
+  align-content: start; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line); background: var(--card); overflow-y: auto;
+}
+.editor nav button { padding: 9px; color: var(--muted); }
+.editor nav button.active { background: var(--accent); color: #fff; }
+/* `margin: auto` centra sin recortar lo que se sale al ampliar. */
+.board { grid-area: board; display: flex; overflow: auto; min-width: 0; min-height: 0; }
+.board.panning { cursor: grab; }
+.paper { position: relative; flex: none; margin: auto; box-shadow: 0 18px 60px #000a; }
+.paper canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.outline { position: absolute; outline: 1.5px dashed var(--accent); outline-offset: 4px; pointer-events: none; }
+.dot {
+  position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; pointer-events: none;
+  background: #fff; border: 1.5px solid var(--accent); border-radius: 2px;
+}
+.cropbox {
+  position: absolute; outline: 1.5px solid #fff; pointer-events: none;
+  box-shadow: 0 0 0 100vmax #000a;
+}
+.paper:has(.cropbox) { overflow: hidden; }
+.paper textarea {
+  position: absolute; font-family: "Segoe UI", system-ui, sans-serif; font-weight: 600; line-height: 1.25;
+  min-width: 10ch; field-sizing: content; resize: none; overflow: hidden; user-select: text;
+  background: #14161c99; border: 1px solid var(--accent); border-radius: 4px; outline: none;
+}
+.toast {
+  position: fixed; bottom: 52px; left: 50%; transform: translateX(-50%); max-width: 90%;
+  font-size: 13px; background: #14161cf0; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px;
+}
+.editor footer {
+  grid-area: foot; display: flex; align-items: center; gap: 6px; padding: 4px 14px; font-size: 12px; color: var(--muted);
+  border-top: 1px solid var(--line); background: var(--card);
+}
+.editor footer button { font-size: 12px; padding: 5px 9px; }
+.offline {
+  position: fixed; bottom: 48px; left: 104px; width: min(340px, calc(100vw - 90px));
+  display: flex; flex-direction: column; gap: 10px; padding: 14px; font-size: 13px;
+  background: #171a22f7; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 50px #000a;
+}
+.offline div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
+.offline em, .offline small { font-style: normal; color: var(--muted); }
+.offline label { display: flex; gap: 8px; align-items: center; }

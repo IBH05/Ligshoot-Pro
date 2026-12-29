@@ -1,0 +1,189 @@
+# Prototipo: interfaz web con Tauri
+
+Responde a una pregunta antes de rehacer la app: **¿la selección en una vista web es
+tan rápida y exacta como la actual?** No sustituye a QuickSnap y puede convivir con ella.
+
+`Ctrl+Shift+X` (o el botón) → capturar → elegir región → copiar o guardar en
+`Imágenes\QuickSnap prototipo`. Desde la ventana principal, **Editar** abre la última
+captura para anotarla: seleccionar y mover, flecha, rectángulo, elipse, lápiz,
+resaltador, texto, pasos, pixelar y bloque sólido, con deshacer y rehacer. Los
+objetos se redimensionan con sus tiradores; `C` recorta (no destructivo) y el zoom va
+con `Ctrl`+rueda, `Ctrl 0` ajusta, `Ctrl 1` es tamaño real y espacio+arrastrar desplaza.
+
+## La selección
+
+| Acción | Resultado |
+|---|---|
+| Arrastrar | Región (puede cruzar monitores) |
+| Clic | La ventana resaltada bajo el cursor |
+| `Enter` | El monitor actual; otra vez, copiar |
+| `A` | Todos los monitores |
+| `R` | La última región capturada |
+| `C` | Copiar el color bajo el cursor |
+| Flechas | Mover el cursor o la región; con `Shift`, cambiar su tamaño; con `Ctrl`, de 10 en 10 |
+| `Esc` | Soltar la región; otra vez, salir |
+| Clic derecho | Salir |
+
+## Ajustes
+
+Atajo de captura, carpeta donde guardar, cuántas capturas conserva el historial (o
+desactivarlo) y abrir al iniciar Windows, en la bandeja. Se guardan en
+`%APPDATA%\com.quicksnap.prototipo\ajustes.json`. El atajo necesita Ctrl, Alt o
+Windows, o ser una tecla F o Impr Pant. Con el historial desactivado la última captura
+se puede editar, pero vive solo en memoria.
+
+## Editor
+
+`V` mover · `A` flecha · `L` línea · `R` rectángulo · `E` elipse · `D` lápiz ·
+`H` resaltador · `T` texto · `N` pasos · `P` pixelar · `B` desenfocar · `K` bloque ·
+`M` borrador mágico · `I` cuentagotas · `C` recortar · `O` texto de la imagen.
+
+El borrador rellena a partir del entorno: queda limpio sobre fondos lisos o degradados,
+y se nota sobre fotos o tramas. Es un trazo más (se deshace y se borra con `V` y `Supr`);
+la original del historial no cambia. Pixelar y desenfocar se pueden llegar a
+reconstruir: para secretos, `K`.
+
+## Traducción sobre la imagen
+
+**Traducir** dibuja el texto traducido encima del original, y se puede seleccionar y
+copiar. Arriba de la imagen, **Original / Traducción** cambia entre las dos versiones;
+al pasar el ratón sobre un párrafo traducido (con `O` o `V`) se ve lo que decía, y
+cambiar de idioma vuelve a traducir.
+
+## Isla dinámica
+
+Es la misma `isla.exe` de la app actual (`island/`); debe estar junto al programa. Su botón
+abre la selección y su menú lleva a la ventana, a Ajustes o la oculta. Se apaga y se
+enciende en Ajustes. Windows solo deja una isla abierta: si la app actual ya muestra la
+suya, ciérrala primero.
+
+## Corregir texto
+
+Selecciona texto en cualquier programa y pulsa **Ctrl+Alt+C** (o «Corregir texto
+seleccionado» en el menú de la isla). Se abre una ventana con las faltas subrayadas;
+«Reemplazar» deja el texto corregido donde estaba. Desde la bandeja se abre en blanco.
+
+**Corrección rápida (F8):** corrige en el sitio, sin ventana, la selección o la línea
+desde el principio hasta el cursor. Aplica la primera sugerencia de cada falta, así
+que conviene mirar el resultado; se deshace con Ctrl+Z. La app no vigila el teclado.
+F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo en Ajustes.
+
+- Revisa español e inglés **en tu equipo, sin internet y sin límites**, con el motor de
+  código abierto de [LanguageTool](https://github.com/languagetool-org/languagetool)
+  (LGPL 2.1; sus `.jar` van sueltos en `corrector/lib`). No incluye el parafraseo ni las
+  reglas de pago de su servicio, ni subraya mientras escribes en otros programas.
+- Ocupa unos 125 MB en disco y, abierto, varios cientos de MB de memoria; se cierra
+  tras 5 minutos sin uso. La primera revisión tarda unos segundos.
+- F8 y «Corregir todo» no tocan lo dudoso (nombres a mitad de frase, código, cambios
+  muy distintos de lo escrito). `python tools/corrector_bench.py -v` mide los aciertos.
+- Usa el portapapeles para copiar y pegar, y luego lo deja como estaba (también los
+  archivos y el texto con formato). Si F8 no puede corregir, suena el aviso de Windows.
+- Esc cierra la ventana del corrector.
+- En consolas no copia nada (Ctrl+C cortaría el programa): se abre en blanco.
+- En programas abiertos como administrador, Windows no deja copiar ni pegar.
+- Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).
+
+## Anotar sin salir de la captura
+
+Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, pasos y bloque
+(teclas `1` a `6`), cuatro colores y deshacer (`Ctrl+Z`). `Esc` deja la herramienta; otra
+vez, suelta la región y los dibujos. Copiar, guardar y fijar salen ya anotados. Lo tapado con
+el bloque se graba en la imagen del historial y no se puede destapar; las demás anotaciones
+quedan aparte, para cambiarlas en el editor. Con el bloque del editor y
+con **Censurar** pasa lo mismo al cerrar la captura (volver o cerrar la ventana): mientras
+está abierta se puede deshacer; después ya no. Si la app se cierra antes, se graba al
+volver a abrirla. Pixelar, desenfocar y el borrador no se graban.
+
+## Preferencias y registro
+
+En Ajustes, **Después de capturar** elige entre mostrar la ventana, abrir el editor, no
+abrir nada o además guardar un archivo. El editor recuerda la herramienta de dibujo, el
+color y el grosor. `registro.log` (botón **Abrir carpeta**) apunta monitores, escalado,
+procesador, tiempos y fallos; no el contenido de las capturas, aunque las rutas pueden
+llevar tu nombre de usuario.
+
+## Nube (opcional): Azure
+
+Apagada por defecto. En **Ajustes → Nube** hay dos servicios, cada uno con su recurso de
+Azure (créalos en la capa gratuita **F0**, que no cobra):
+
+- **Traducir** (recurso *Translator*): clave y región. Sale solo el texto, sin lo censurado.
+- **Leer la imagen** (recurso *Computer Vision*): clave y dirección
+  `https://…cognitiveservices.azure.com`. Sale la imagen con las censuras puestas.
+
+La clave se guarda cifrada con tu cuenta de Windows. QuickSnap cuenta lo enviado, lo
+muestra por día y deja de enviar al llegar al tope (por defecto, el 95 % de 2.000.000 de
+caracteres y 5.000 imágenes al mes); entonces usa el lector y el traductor de siempre.
+**Censurar** y **Traducir sin internet** nunca envían nada a Azure.
+
+## Fijar, temporizador, Lens y enlaces
+
+- **Fijar** (`F` en la selección, o el botón del editor): la captura queda encima de las
+  demás ventanas. Se arrastra, la rueda la escala, `Ctrl+C` la copia y `Esc` o doble clic
+  la cierran.
+- **En 5 s** (ventana principal o icono de la bandeja): cuenta atrás antes de capturar.
+  Un clic en el número o repetir el atajo la cancela.
+- **Lens**: abre tu navegador, que sube la imagen (con sus censuras) a Google. La página
+  temporal con la imagen se borra al usarlo otra vez o al reiniciar la app.
+- **Enlaces**: con `O`, las direcciones y correos leídos aparecen como botones. Solo se
+  abren `http`, `https` y `mailto`; mira la dirección antes, la escribió la imagen.
+
+## Historial
+
+Las últimas capturas (100 salvo que lo cambies) quedan en la pantalla principal para volver a abrirlas, con
+sus anotaciones, recorte y la traducción que estuviera a la vista (marcadas como
+«editada»). Lo anotado se guarda aparte: la captura original **no se modifica**, así que
+lo que taparas sigue en `%LOCALAPPDATA%\com.quicksnap.prototipo\historial`, en esta
+máquina y sin censurar. Bórrala (✕ al pasar el ratón, o **Borrar todo**) si contiene algo
+delicado. La miniatura muestra la original, y los pasos de deshacer no se conservan al
+reiniciar.
+
+## Texto y traducción
+
+`O` lee el texto de la imagen para seleccionarlo encima (`Ctrl+A`, `Ctrl+C`); **Traducir**
+lo escribe traducido sobre el original. Lo hace el OCR y el traductor de la app actual,
+en un proceso aparte (`motor/`) que se cierra tras 5 minutos sin uso para soltar la memoria. Lo censurado no se lee ni se envía. La traducción en
+línea manda el texto a Google. **Censurar** (`Ctrl+H`) tapa correos, teléfonos, tarjetas
+y claves que reconozca: es una ayuda, revisa que no falte nada. En **Sin internet…** se
+descarga el traductor inglés ⇄ español (235 MB por sentido, compartido con la app
+actual), que actúa si la línea falla, o siempre.
+
+## Probarlo sin instalar nada
+
+En GitHub: pestaña **Actions** → la última ejecución de **CI** en verde → **Artifacts**
+→ `quicksnap-prototipo`. Descomprime **todo** y abre `quicksnap-prototipo.exe`: la carpeta
+`motor` y `corrector` tienen que quedar a su lado.
+
+El ejecutable no está firmado: Windows puede avisar («Más información» → «Ejecutar de
+todas formas»). Necesita WebView2, que Windows 11 ya trae. Para salir: icono de la
+bandeja → **Salir**.
+
+## Qué comprobar
+
+| Criterio | Cómo |
+|---|---|
+| Rapidez | Captura 10 veces y mira la mediana. Compárala a ojo con QuickSnap. |
+| Exactitud | Selecciona pegado a un borde conocido y revisa el recorte, en cada monitor. |
+| Varios monitores | Arrastra de un monitor a otro. |
+| Primera vez | Fíjate en si hay parpadeo o una imagen anterior al abrir la selección. |
+| Memoria | La cifra es memoria privada reservada por todos sus procesos; el Administrador de tareas muestra otra medida, normalmente menor. |
+
+El tiempo se cuenta desde que la app recibe el atajo hasta que la selección se pinta.
+
+## Prueba de extremo a extremo
+
+La CI abre la app en un escritorio de Windows y la maneja con el ratón y el teclado del
+sistema (`e2e/smoke.mjs`): atajo, selección, portapapeles comprobado píxel a píxel,
+`Esc`, editor, copiar y guardar. Cubre un solo monitor al 100 %: varios monitores y
+otros escalados hay que probarlos a mano. Usa una variante compilada con
+`e2e/tauri.e2e.json`; el `.exe` que se descarga no lleva el puerto de depuración.
+
+## Desarrollo
+
+```bat
+npm ci
+npm run tauri dev
+npm run tauri build -- --no-bundle
+```
+
+Pruebas: `npm test` (anotaciones) y `cargo test` en `src-tauri` (geometría y recorte).
