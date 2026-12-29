@@ -27,6 +27,16 @@ class Fixes(unittest.TestCase):
         self.assertEqual(result, "• Almacenamiento ilimitado\nMÁS INFORMACIÓN\n2) Agotado")
         self.assertEqual(seen, ["Unlimited storage"])
 
+    def test_unknown_capital_is_not_filled_with_the_source_word(self):
+        result, seen = self.translate("Index of files", ["▁ <unk> ndice"])
+        self.assertEqual(result, "▁ Índice")
+        self.assertEqual(len(seen), 1)
+
+    def test_other_unknowns_are_still_copied_from_the_source(self):
+        result, seen = self.translate("Meet Zoë", ["Conoce a <unk>", "Conoce a Zoë"])
+        self.assertEqual(result, "Conoce a Zoë")
+        self.assertEqual(len(seen), 2)
+
     def test_lost_capitals_and_terms_are_restored(self):
         result, _ = self.translate(
             "Last updated today\nThe index of files\nSee the pull request",

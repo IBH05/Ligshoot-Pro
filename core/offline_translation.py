@@ -50,8 +50,9 @@ _WORDS = {
 }
 _PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
 # Al vocabulario de en→es le faltan «Ú», «Í» y «Ó»: «Última» salía «ltima».
-_LOST_CAPITAL = re.compile(
-    r"(^|[.!?¿¡:«\"(]\s*)(ltim[oa]s?|nic[oa]s?|til(?:es)?|ndices?|tems?|ptim[oa]s?|rgan[oa]s?)\b")
+_STUBS = r"(ltim[oa]s?|nic[oa]s?|til(?:es)?|ndices?|tems?|ptim[oa]s?|rgan[oa]s?)\b"
+_LOST_CAPITAL = re.compile(r"(^|[.!?¿¡:«\"(]\s*)" + _STUBS)
+_STUB = re.compile(_STUBS)
 _CAPITALS = {"l": "Ú", "n": "Ú", "t": "Ú", "p": "Ó", "r": "Ó"}
 # Viñetas y numeración: el modelo las pierde; se apartan y se reponen.
 _BULLET = re.compile(r"^((?:[•·▪●◦‣*–-]|\d{1,2}[.)])\s+)")
@@ -155,6 +156,30 @@ def _restore_capitals(text):
     return _LOST_CAPITAL.sub(capital, text)
 
 
+def _unexplained(tokens):
+    """¿Hay una ficha desconocida que no sea una de esas mayúsculas?"""
+    return any(token == "<unk>" and not _STUB.match("".join(tokens[i + 1:i + 2]).lstrip("▁"))
+               for i, token in enumerate(tokens))
+
+
+def _run(translator, batch):
+    """Las fichas traducidas de cada frase.
+
+    Copiar del original lo desconocido pone la palabra inglesa delante de
+    «ndice»: solo se hace cuando no es una mayúscula que se sabe reponer.
+    """
+    def ask(sentences, copy):
+        return [r.hypotheses[0] for r in translator.translate_batch(
+            sentences, beam_size=4, replace_unknowns=copy)]
+
+    found = ask(batch, False)
+    again = [i for i, tokens in enumerate(found) if _unexplained(tokens)]
+    if again:
+        for i, tokens in zip(again, ask([batch[i] for i in again], True)):
+            found[i] = tokens
+    return [[t for t in tokens if t != "<unk>"] for tokens in found]
+
+
 def _finish(source, result, target):
     """Arreglos sobre lo que devuelve el modelo."""
     if target == "es":
@@ -188,9 +213,7 @@ def translate(text, target="es"):
             translator, source, output = _load(target)
             batch = [source.encode(s, out_type=str) + ["</s>"]
                      for sentences in lines for s in sentences]
-            results = translator.translate_batch(batch, beam_size=4,
-                                                 replace_unknowns=True)
-            translated = iter([output.decode(r.hypotheses[0]) for r in results])
+            translated = iter([output.decode(t) for t in _run(translator, batch)])
     done = []
     for line, mark, sentences, loud, fixed in zip(original, bullets, lines, shouting, known):
         if fixed:
