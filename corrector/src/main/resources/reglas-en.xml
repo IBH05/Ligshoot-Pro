@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules lang="en">
+  <category id="QUICKSNAP" name="Common mistakes">
+    <rule id="THIRD_PERSON_DONT" name="he dont">
+      <pattern>
+        <token regexp="yes">he|she|it</token>
+        <marker><token>dont</token></marker>
+      </pattern>
+      <message>With he, she or it, use <suggestion>doesn't</suggestion>.</message>
+    </rule>
+  </category>
+</rules>

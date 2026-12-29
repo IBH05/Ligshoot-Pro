@@ -244,6 +244,8 @@ fn apply_first(text: &str, matches: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
+        // Lo dudoso (un nombre, código) solo se cambia eligiéndolo en la ventana.
+        .filter(|m| m["sure"] != false)
         .filter_map(|m| {
             let at = |name: &str| Some(m[name].as_u64()? as usize);
             let replacement = m["replacements"].get(0)?.as_str()?;
@@ -508,6 +510,7 @@ mod tests {
             {"from": 8, "to": 14, "replacements": []},
             {"from": 15, "to": 21, "replacements": ["mañana"]},
             {"from": 5, "to": 7, "replacements": ["él"]},
+            {"from": 0, "to": 2, "replacements": ["x"], "sure": false},
         ]);
         assert_eq!(
             apply_first("😀 a el cine!! manana", &matches),

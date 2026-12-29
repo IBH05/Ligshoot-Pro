@@ -1,0 +1,7 @@
+# Palabras de uso corriente que no son faltas (informática, redes y anglicismos).
+app apps backend blog branch bug bugs build chat click clic commit dashboard deploy
+drive email emails endpoint feed firmware framework frontend gameplay hardware hashtag
+like likes link links login logout mail merge mockup online offline password pdf
+podcast post posts pull push release repo router screenshot script scroll server
+setup smartphone software spam staging stream streaming test token update upload
+wifi youtuber zoom

@@ -5,6 +5,8 @@ export interface Match {
   message: string;
   spelling: boolean;
   replacements: string[];
+  /** Falso: podría ser un nombre o código; solo se cambia eligiéndolo. */
+  sure?: boolean;
 }
 
 /** Cambia una falta y recoloca las demás; las que se pisen con ella se van. */
@@ -24,7 +26,7 @@ export function apply(text: string, matches: Match[], chosen: Match, replacement
 export function applyAll(text: string, matches: Match[]) {
   let limit = text.length;
   for (const m of [...matches].sort((a, b) => b.from - a.from)) {
-    if (!m.replacements.length || m.to > limit) continue;
+    if (!m.replacements.length || m.sure === false || m.to > limit) continue;
     text = text.slice(0, m.from) + m.replacements[0] + text.slice(m.to);
     limit = m.from;
   }

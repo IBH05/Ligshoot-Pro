@@ -74,6 +74,8 @@ F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo e
   reglas de pago de su servicio, ni subraya mientras escribes en otros programas.
 - Ocupa unos 125 MB en disco y, abierto, varios cientos de MB de memoria; se cierra
   tras 5 minutos sin uso. La primera revisión tarda unos segundos.
+- F8 y «Corregir todo» no tocan lo dudoso (nombres a mitad de frase, código, cambios
+  muy distintos de lo escrito). `python tools/corrector_bench.py -v` mide los aciertos.
 - En consolas no copia nada (Ctrl+C cortaría el programa): se abre en blanco.
 - En programas abiertos como administrador, Windows no deja copiar ni pegar.
 - Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).

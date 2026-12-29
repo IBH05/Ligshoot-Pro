@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import org.languagetool.JLanguageTool;
 import org.languagetool.Languages;
 import org.languagetool.rules.RuleMatch;
+import org.languagetool.rules.patterns.PatternRuleLoader;
 
 /**
  * Revisa texto sin internet. Lee una petición JSON por línea y responde con otra;
@@ -48,22 +49,43 @@ public class Corrector {
       throw new IllegalArgumentException("El texto es demasiado largo (máximo " + MAX_CHARS + " caracteres)");
     }
     String code = lang.equals("es") || lang.equals("en-US") ? lang : guess(text);
-    JLanguageTool tool = tools.computeIfAbsent(code,
-        c -> new JLanguageTool(Languages.getLanguageForShortCode(c)));
+    JLanguageTool tool = tools.get(code);
+    if (tool == null) {
+      tool = load(code);
+      tools.put(code, tool);
+    }
     List<Map<String, Object>> found = new ArrayList<>();
     for (RuleMatch match : tool.check(text)) {
+      String word = text.substring(match.getFromPos(), match.getToPos());
+      boolean spelling = match.getRule().isDictionaryBasedSpellingRule();
+      List<String> replacements = match.getSuggestedReplacements();
+      if (spelling && Ajustes.isTerm(word)) continue;
+      if (spelling && code.equals("es")) {
+        replacements = Ajustes.closestFirst(word, replacements);
+      }
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("from", match.getFromPos());
       item.put("to", match.getToPos());
       item.put("message", match.getMessage().replaceAll("<[^>]+>", ""));
-      item.put("spelling", match.getRule().isDictionaryBasedSpellingRule());
-      item.put("replacements",
-          match.getSuggestedReplacements().stream().limit(MAX_REPLACEMENTS).toList());
+      item.put("spelling", spelling);
+      // Con «sure» falso solo se cambia si la persona lo elige.
+      item.put("sure", !spelling || Ajustes.safe(text, match.getFromPos(), word, replacements));
+      item.put("replacements", replacements.stream().limit(MAX_REPLACEMENTS).toList());
       found.add(item);
     }
     return Map.of("ok", true, "lang", code, "matches", found);
   }
 
+  private static JLanguageTool load(String code) throws Exception {
+    var tool = new JLanguageTool(Languages.getLanguageForShortCode(code));
+    String file = "/reglas-" + code.substring(0, 2) + ".xml";
+    try (var rules = Corrector.class.getResourceAsStream(file)) {
+      for (var rule : new PatternRuleLoader().getRules(rules, file, tool.getLanguage())) {
+        tool.addRule(rule);
+      }
+    }
+    return tool;
+  }
   public static void main(String[] args) throws Exception {
     var out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
     // Nada más puede escribir en el canal.

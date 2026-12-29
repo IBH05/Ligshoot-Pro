@@ -24,3 +24,7 @@ test("los trozos reconstruyen el texto", () => {
   expect(found.map((p) => p.text).join("")).toBe(text);
   expect(found.filter((p) => p.match).map((p) => p.text)).toEqual(["a el", "manana"]);
 });
+
+test("corregir todo no toca lo dudoso", () => {
+  expect(applyAll(text, [{ ...first, sure: false }, second])).toBe("vamos a el cine mañana");
+});

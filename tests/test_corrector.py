@@ -18,6 +18,14 @@ class CorrectorTests(unittest.TestCase):
             input=lines.encode(), capture_output=True, timeout=120, check=True)
         return [json.loads(line) for line in done.stdout.decode().splitlines()]
 
+    def test_does_not_damage_names_or_tech_words(self):
+        answer, = self.ask({"text": "El deploy falló, avisa a Ligshoot. Manana lo vemos.", "lang": "es"})
+        units = "El deploy falló, avisa a Ligshoot. Manana lo vemos.".encode("utf-16-le")
+        found = {units[m["from"] * 2:m["to"] * 2].decode("utf-16-le"): m for m in answer["matches"]}
+        self.assertNotIn("deploy", found)
+        self.assertFalse(found["Ligshoot"]["sure"])
+        self.assertEqual(found["Manana"]["replacements"][0], "Mañana")
+
     def test_finds_mistakes_in_both_languages(self):
         spanish = "Ayer fuimos a el cine. Haber si volvemos el proximo año. 😀 Que estes bien."
         es, en, bad = self.ask(
