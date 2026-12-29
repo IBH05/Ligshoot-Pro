@@ -585,6 +585,7 @@ try {
   // Corrección rápida: sin selección, corrige la línea hasta el cursor.
   const second = join(out, "caja-rapida.txt");
   writeFileSync(second, "");
+  writeFileSync(`${second}.teclas`, "");
   const quickbox = spawn("powershell", [...flags, "-Action", "textbox", "-X", "80", "-Y", "300", "-X2", "700", "-Y2", "40",
     "-Text", "Manana vamos a el cine", "-Path", second], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((done, fail) => {
@@ -599,6 +600,9 @@ try {
   system("hotkey", { Text: "119" }); // F8
   await until("la línea corregida en su sitio", async () => readFileSync(second, "utf8").endsWith("vamos al cine"), 30000)
     .catch((error) => {
+      const log = readFileSync(join(process.env.LOCALAPPDATA, "com.quicksnap.prototipo", "registro.log"), "utf8");
+      console.log(`dato  registro: ${log.split("\n").filter((l) => /correc/.test(l)).join(" | ")}`);
+      console.log(`dato  la caja recibió: ${readFileSync(`${second}.teclas`, "utf8")}`);
       console.log(`dato  la caja tiene: ${readFileSync(second, "utf8")}`);
       throw error;
     });

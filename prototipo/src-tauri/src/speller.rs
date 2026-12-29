@@ -275,8 +275,18 @@ fn fix_in_place(
 ) -> Result<(), String> {
     let chosen = copy_selection(clipboard)?;
     let line = chosen.is_empty() || is_line_copy(&chosen);
+    // Nunca el texto: solo cuánto se leyó.
+    log::write(&format!(
+        "corrección rápida: {} caracteres elegidos en «{}»",
+        chosen.chars().count(),
+        platform::class_name(target)
+    ));
     let original = if line {
         let text = select_line(clipboard)?;
+        log::write(&format!(
+            "corrección rápida: la línea tiene {} caracteres",
+            text.chars().count()
+        ));
         if text.is_empty() {
             return Ok(());
         }
