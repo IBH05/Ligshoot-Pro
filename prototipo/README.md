@@ -76,6 +76,9 @@ F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo e
   tras 5 minutos sin uso. La primera revisión tarda unos segundos.
 - F8 y «Corregir todo» no tocan lo dudoso (nombres a mitad de frase, código, cambios
   muy distintos de lo escrito). `python tools/corrector_bench.py -v` mide los aciertos.
+- Usa el portapapeles para copiar y pegar, y luego lo deja como estaba (también los
+  archivos y el texto con formato). Si F8 no puede corregir, suena el aviso de Windows.
+- Esc cierra la ventana del corrector.
 - En consolas no copia nada (Ctrl+C cortaría el programa): se abre en blanco.
 - En programas abiertos como administrador, Windows no deja copiar ni pegar.
 - Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).

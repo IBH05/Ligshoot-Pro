@@ -1168,6 +1168,7 @@ fn main() {
             speller::speller_check,
             speller::speller_replace,
             speller::speller_copy,
+            speller::speller_close,
             speller::speller_learn,
             extras::open_link,
             extras::lens

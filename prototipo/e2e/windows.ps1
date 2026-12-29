@@ -80,6 +80,19 @@ switch ($Action) {
     }
     @{ width = $image.Width; height = $image.Height; red = $red } | ConvertTo-Json -Compress
   }
+  'rich' {
+    # Como al copiar en un programa de verdad: texto, formato y un archivo a la vez.
+    $data = New-Object Windows.Forms.DataObject
+    $data.SetData([Windows.Forms.DataFormats]::UnicodeText, 'lo de antes')
+    $data.SetData([Windows.Forms.DataFormats]::Html, '<b>lo de antes</b>')
+    $data.SetData([Windows.Forms.DataFormats]::FileDrop, [string[]]@($Path))
+    [Windows.Forms.Clipboard]::SetDataObject($data, $true)
+  }
+  'richread' {
+    $files = [Windows.Forms.Clipboard]::GetFileDropList()
+    $html = [Windows.Forms.Clipboard]::GetText([Windows.Forms.TextDataFormat]::Html)
+    "$([Windows.Forms.Clipboard]::GetText())|$($html.Contains('<b>lo de antes</b>'))|$($files.Count)"
+  }
   'clipboardtext' { [Windows.Forms.Clipboard]::GetText() }
   'clear' { [Windows.Forms.Clipboard]::Clear() }
   'pixel' {

@@ -596,7 +596,7 @@ try {
   system("drag", { X: 400, Y: 315, X2: 400, Y2: 315 });
   await sleep(300);
   system("hotkey", { Text: "35" }); // Fin: cursor al final, nada seleccionado
-  system("clear");
+  system("rich", { Path: second });
   system("hotkey", { Text: "119" }); // F8
   await until("la línea corregida en su sitio", async () => readFileSync(second, "utf8").endsWith("vamos al cine"), 30000)
     .catch((error) => {
@@ -608,6 +608,12 @@ try {
     });
   console.log(`dato  corregido con F8: ${readFileSync(second, "utf8")}`);
   check(true, "F8 corrige la línea sin abrir ventana");
+  await until("el portapapeles con formato y archivos", async () => system("richread") === "lo de antes|True|1", 5000)
+    .catch((error) => {
+      console.log(`dato  portapapeles: ${system("richread")}`);
+      throw error;
+    });
+  check(true, "F8 conserva el texto con formato y los archivos copiados");
   quickbox.kill();
   await tell("--correct 0");
   await until("el corrector en blanco desde la isla", async () => (await written()) === "", 8000);

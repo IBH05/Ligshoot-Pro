@@ -8,9 +8,13 @@ mod system {
     use super::*;
     use windows::core::BOOL;
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::Graphics::Dwm::*;
     use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows::Win32::System::Diagnostics::ToolHelp::*;
+    use windows::Win32::System::Memory::*;
     use windows::Win32::System::ProcessStatus::*;
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -117,6 +121,136 @@ mod system {
         }
         strokes.push((held, true));
         send(&strokes)
+    }
+
+    /// Todo lo que había en el portapapeles (texto con formato, archivos, imágenes…).
+    pub struct Clipboard(Vec<(u32, Vec<u8>)>);
+
+    /// Más que esto no se guarda: no vale la pena duplicarlo en memoria.
+    const CLIPBOARD_LIMIT: usize = 256 * 1024 * 1024;
+
+    /// Abre el portapapeles, que otro programa puede tener ocupado un momento.
+    fn open_clipboard(owner: Option<HWND>) -> Result<(), String> {
+        for _ in 0..20 {
+            // SAFETY: sin punteros; quien llama lo cierra.
+            if unsafe { OpenClipboard(owner) }.is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        Err("El portapapeles está ocupado".into())
+    }
+
+    /// Los formatos que no son un bloque de memoria no se pueden copiar así;
+    /// Windows los rehace a partir de los demás (CF_BITMAP sale de CF_DIB).
+    fn copyable(format: u32) -> bool {
+        !matches!(
+            format,
+            2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E | 0x300..=0x3FF
+        )
+    }
+
+    pub fn save_clipboard() -> Result<Clipboard, String> {
+        open_clipboard(None)?;
+        let mut saved = Vec::new();
+        let mut total = 0;
+        // SAFETY: con el portapapeles abierto, cada bloque vale hasta cerrarlo y
+        // se copia sin pasar de su tamaño.
+        unsafe {
+            let mut format = EnumClipboardFormats(0);
+            while format != 0 {
+                if copyable(format) {
+                    if let Ok(handle) = GetClipboardData(format) {
+                        let block = HGLOBAL(handle.0);
+                        let size = GlobalSize(block);
+                        if size > 0 && total + size <= CLIPBOARD_LIMIT {
+                            let data = GlobalLock(block);
+                            if !data.is_null() {
+                                let bytes = std::slice::from_raw_parts(data.cast::<u8>(), size);
+                                saved.push((format, bytes.to_vec()));
+                                total += size;
+                                let _ = GlobalUnlock(block);
+                            }
+                        }
+                    }
+                }
+                format = EnumClipboardFormats(format);
+            }
+            let _ = CloseClipboard();
+        }
+        Ok(Clipboard(saved))
+    }
+
+    unsafe fn put(format: u32, bytes: &[u8]) -> windows::core::Result<()> {
+        let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
+        let data = GlobalLock(block);
+        if data.is_null() {
+            let _ = GlobalFree(Some(block));
+            return Err(windows::core::Error::from_win32());
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
+        let _ = GlobalUnlock(block);
+        // Si lo acepta, el bloque pasa a ser de Windows.
+        if let Err(error) = SetClipboardData(format, Some(HANDLE(block.0))) {
+            let _ = GlobalFree(Some(block));
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Lo deja como estaba, sin añadirlo otra vez al historial de Windows.
+    pub fn restore_clipboard(saved: &Clipboard) -> Result<(), String> {
+        // Con una ventana dueña: sin ella, Windows puede rechazar los datos.
+        // SAFETY: ventana invisible de una clase del sistema, que se destruye abajo.
+        let owner = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                windows::core::w!("STATIC"),
+                None,
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let done = open_clipboard(Some(owner)).and_then(|()| {
+            // SAFETY: portapapeles abierto por `owner`.
+            unsafe {
+                let done = EmptyClipboard().and_then(|()| {
+                    for (format, bytes) in &saved.0 {
+                        put(*format, bytes)?;
+                    }
+                    if !saved.0.is_empty() {
+                        let skip = RegisterClipboardFormatW(windows::core::w!(
+                            "ExcludeClipboardContentFromMonitorProcessing"
+                        ));
+                        put(skip, &[0])?;
+                    }
+                    Ok(())
+                });
+                let _ = CloseClipboard();
+                done.map_err(|e| e.to_string())
+            }
+        });
+        // SAFETY: la ventana es de este hilo.
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
+        done
+    }
+
+    /// El sonido de aviso de Windows.
+    pub fn beep() {
+        // SAFETY: sin punteros.
+        unsafe {
+            let _ = MessageBeep(MB_ICONWARNING);
+        }
     }
 
     pub fn set_cursor((x, y): (i32, i32)) {
@@ -321,6 +455,18 @@ mod system {
         (0, 0)
     }
 
+    pub struct Clipboard;
+
+    pub fn save_clipboard() -> Result<Clipboard, String> {
+        Err("Solo en Windows".into())
+    }
+
+    pub fn restore_clipboard(_saved: &Clipboard) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn beep() {}
+
     pub fn set_cursor(_point: (i32, i32)) {}
 
     pub fn foreground_window() -> isize {
@@ -369,8 +515,9 @@ mod system {
 }
 
 pub use system::{
-    class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press, press_times,
-    set_cursor, set_start_with_system, starts_with_system, wait_keys_released, windows,
+    beep, class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press,
+    press_times, restore_clipboard, save_clipboard, set_cursor, set_start_with_system,
+    starts_with_system, wait_keys_released, windows, Clipboard,
 };
 
 /// Cifra o descifra con la cuenta de Windows (DPAPI): el archivo copiado a otro

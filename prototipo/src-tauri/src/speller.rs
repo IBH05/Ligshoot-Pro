@@ -159,30 +159,9 @@ impl Shared {
     }
 }
 
-/// Lo que había en el portapapeles, para dejarlo como estaba (texto o imagen).
-enum Saved {
-    Text(String),
-    Image(arboard::ImageData<'static>),
-    Nothing,
-}
-
-fn take(clipboard: &mut arboard::Clipboard) -> Saved {
-    if let Ok(text) = clipboard.get_text() {
-        Saved::Text(text)
-    } else if let Ok(image) = clipboard.get_image() {
-        Saved::Image(image)
-    } else {
-        Saved::Nothing
-    }
-}
-
-fn restore(clipboard: &mut arboard::Clipboard, saved: Saved) {
-    let done = match saved {
-        Saved::Text(text) => clipboard.set_text(text),
-        Saved::Image(image) => clipboard.set_image(image),
-        Saved::Nothing => clipboard.clear(),
-    };
-    if let Err(error) = done {
+/// Deja el portapapeles como estaba antes de usarlo para copiar y pegar.
+fn restore(saved: &platform::Clipboard) {
+    if let Err(error) = platform::restore_clipboard(saved) {
         log::write(&format!(
             "corrector: no se restauró el portapapeles: {error}"
         ));
@@ -207,10 +186,11 @@ fn grab(target: isize) -> Result<String, String> {
     platform::wait_keys_released();
     platform::focus(target);
     sleep(Duration::from_millis(60));
+    // Sin poder guardar lo que había, no se toca.
+    let saved = platform::save_clipboard()?;
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    let saved = take(&mut clipboard);
     let text = copy_selection(&mut clipboard);
-    restore(&mut clipboard, saved);
+    restore(&saved);
     text
 }
 
@@ -340,15 +320,16 @@ pub fn quick(app: &AppHandle, target: isize) {
         return;
     };
     platform::wait_keys_released();
-    let done = arboard::Clipboard::new()
-        .map_err(|e| e.to_string())
-        .and_then(|mut clipboard| {
-            let saved = take(&mut clipboard);
-            let done = fix_in_place(app, &mut clipboard, target);
-            restore(&mut clipboard, saved);
-            done
-        });
+    let done = platform::save_clipboard().and_then(|saved| {
+        let done = arboard::Clipboard::new()
+            .map_err(|e| e.to_string())
+            .and_then(|mut clipboard| fix_in_place(app, &mut clipboard, target));
+        restore(&saved);
+        done
+    });
     if let Err(error) = done {
+        // Sin ventana, el sonido es la forma de saber que no se corrigió.
+        platform::beep();
         log::write(&format!("corrección rápida: {error}"));
     }
 }
@@ -453,8 +434,8 @@ pub async fn speller_replace(app: AppHandle, text: String) -> Result<(), String>
     let target = app.state::<Shared>().selection().target;
     let window = app.get_webview_window(LABEL);
     tauri::async_runtime::spawn_blocking(move || {
+        let saved = platform::save_clipboard()?;
         let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-        let saved = take(&mut clipboard);
         clipboard.set_text(text).map_err(|e| e.to_string())?;
         if let Some(window) = &window {
             let _ = window.hide();
@@ -470,7 +451,7 @@ pub async fn speller_replace(app: AppHandle, text: String) -> Result<(), String>
         }
         platform::press(&[CTRL, V])?;
         sleep(PASTE_WAIT);
-        restore(&mut clipboard, saved);
+        restore(&saved);
         Ok(())
     })
     .await
@@ -482,6 +463,13 @@ pub async fn speller_copy(text: String) -> Result<(), String> {
     arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(text))
         .map_err(|e| format!("No se pudo copiar: {e}"))
+}
+
+#[tauri::command]
+pub async fn speller_close(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
+    }
 }
 
 /// Añade una palabra al diccionario propio.

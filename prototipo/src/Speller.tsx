@@ -41,6 +41,12 @@ export function Speller() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => event.key === "Escape" && void invoke("speller_close");
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
+  }, []);
+
   // Se revisa al dejar de escribir un momento.
   useEffect(() => {
     const turn = ++latest.current;
