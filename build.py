@@ -29,7 +29,7 @@ UNUSED = ("*intel_gpu*", "*intel_npu*", "openvino_auto*", "openvino_hetero*",
 
 
 # Modelos que RapidOCR baja por defecto y no usamos.
-UNUSED_MODELS = "*PP-OCRv5_*.onnx"
+UNUSED_MODELS = "[cl][ha]*PP-OCRv5_*.onnx"    # ch y latin; el eslavo se usa
 
 
 def build_island(folder):
@@ -51,7 +51,7 @@ def prune_openvino(folder):
 
 if __name__ == "__main__":
     from core import ocr_engine
-    ocr_engine._engine()        # descarga los modelos antes de empaquetarlos
+    ocr_engine._slavic_engine() # descarga los modelos antes de empaquetarlos
 
     PyInstaller.__main__.run([
         str(ROOT / "main.py"), "--name", "QuickSnap", "--noconsole", "--noconfirm",

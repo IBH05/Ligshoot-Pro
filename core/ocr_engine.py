@@ -9,6 +9,7 @@ import asyncio
 import importlib.util
 import hashlib
 import logging
+import re
 import sys
 import threading
 from collections import OrderedDict
@@ -25,7 +26,16 @@ sys.modules["openvino_telemetry"] = None
 log = logging.getLogger(__name__)
 # Con todos los núcleos, onnxruntime va varias veces más lento que con cuatro.
 THREADS = 4
+# El modelo principal no lee cirílico: descarta renglones enteros o los lee con
+# poca seguridad. Si pasa algo así, se vuelven a leer con el eslavo.
+# KEEP es el mínimo para darlo por texto y TRUST, para preferir el eslavo.
+SURE, TRUST, KEEP = 0.95, 0.8, 0.5
+_CYRILLIC = re.compile("[\u0400-\u04ff]")
+_CJK = re.compile("[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
+# Letras cirílicas que se dibujan igual que una latina.
+_TWINS = str.maketrans("АВЕКМНОРСТХаеорсух", "ABEKMHOPCTXaeopcyx")
 _rapid = None
+_slavic = None
 CACHE_SIZE = 8
 _cache = OrderedDict()      # huella de la imagen -> (líneas, fragmentos)
 _cache_lock = threading.Lock()
@@ -168,6 +178,7 @@ def _build(backend, overrides=None):
     params = {
             "Global.log_level": "critical",
             "Global.use_cls": False,          # el texto de pantalla no gira
+            "Global.text_score": 0.0,         # los dudosos se filtran aquí
             "Det.limit_type": "max",
             "Det.limit_side_len": 1280,     # con menos se pierde texto pequeño
             # La 6 usa un solo modelo para chino, japonés y unos 50 idiomas
@@ -205,18 +216,104 @@ def _box(points):
     return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
 
 
+def _slavic_engine():
+    """Lector de ruso, ucraniano, bielorruso e inglés. Se crea si hace falta."""
+    global _slavic
+    if _slavic is None:
+        from rapidocr import LangRec, ModelType, OCRVersion
+        _engine()       # decide entre OpenVINO y ONNX Runtime
+        _slavic = _build(backend, {"Rec.lang_type": LangRec.ESLAV,
+                                   "Rec.ocr_version": OCRVersion.PPOCRV5,
+                                   "Rec.model_type": ModelType.MOBILE})
+    return _slavic
+
+
+def _read_rows(engine, image, words):
+    """[(texto, caja, seguridad, palabras)] de todo lo que detecta `engine`."""
+    result = engine(image, return_word_box=words)
+    if result.txts is None:
+        return []
+    found = result.word_results if words else None
+    rows = []
+    for i, (text, points, score) in enumerate(
+            zip(result.txts, result.boxes, result.scores)):
+        pieces = [(word, _box(p)) for word, _score, p in found[i]
+                  if p is not None and word] if found else []
+        rows.append((text, _box(points), float(score), pieces))
+    return rows
+
+
+def _overlap(a, b):
+    width = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    height = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    shared = max(0, width) * max(0, height)
+    return shared / (a[2] * a[3] + b[2] * b[3] - shared or 1)
+
+
+def _latin_twins(text):
+    """«ESР32» con la Р cirílica vuelve a ser «ESP32»."""
+    def fix(match):
+        word = match.group()
+        return word.translate(_TWINS) if re.search("[A-Za-z0-9]", word) else word
+    return re.sub(r"\S+", fix, text)
+
+
+def _mostly_cyrillic(text):
+    letters = sum(c.isalpha() for c in text)
+    cyrillic = len(_CYRILLIC.findall(text))
+    return cyrillic >= 3 and cyrillic >= 0.4 * letters
+
+
+def _prefer_cyrillic(rows, others):
+    """Pone los renglones en cirílico en lugar de lo que leyó el principal."""
+    for text, box, score, pieces in others:
+        if score < TRUST or not _mostly_cyrillic(text):
+            continue
+        same = [row for row in rows if _overlap(row[1], box) > 0.5]
+        if any(row[2] >= SURE and _CJK.search(row[0]) for row in same):
+            continue
+        rows = [row for row in rows if row not in same]
+        rows.append((_latin_twins(text), box, score,
+                     [(_latin_twins(word), place) for word, place in pieces]))
+    return rows
+
+
+class _Counter:
+    """El detector, apuntando cuántos renglones vio en la última imagen.
+
+    RapidOCR descarta sin avisar los que el lector deja en blanco.
+    """
+
+    def __init__(self, detector):
+        self.detector, self.boxes = detector, 0
+
+    def __call__(self, image):
+        found = self.detector(image)
+        self.boxes = 0 if found.boxes is None else len(found.boxes)
+        return found
+
+    def __getattr__(self, name):
+        return getattr(self.detector, name)
+
+
 def _rapid_lines(image, words=None):
     """Fragmentos (texto, caja) tal como los detecta RapidOCR."""
     with _lock:
-        result = _engine()(image, return_word_box=words is not None)
-    if result.txts is None:
-        return []
+        engine = _engine()
+        if not isinstance(engine.text_det, _Counter):
+            engine.text_det = _Counter(engine._load_det_model())
+        rows = _read_rows(engine, image, words is not None)
+        if (engine.text_det.boxes > len(rows)
+                or any(score < SURE for _, _, score, _ in rows)):
+            try:
+                others = _read_rows(_slavic_engine(), image, words is not None)
+                rows = _prefer_cyrillic(rows, others)
+            except Exception:  # noqa: BLE001 - p. ej. sin poder bajar el modelo
+                log.warning("Sin lector de cirílico", exc_info=True)
+    rows = [row for row in rows if row[2] >= KEEP and row[0].strip()]
     if words is not None:
-        words += [(word, _box(points))
-                  for line in result.word_results or ()
-                  for word, _score, points in line if points is not None and word]
-    return [(text, _box(points))
-            for text, points in zip(result.txts, result.boxes)]
+        words += [piece for row in rows for piece in row[3]]
+    return [(text, box) for text, box, _, _ in rows]
 
 
 # -- OCR de Windows ----------------------------------------------------

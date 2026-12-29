@@ -63,6 +63,39 @@ class TestLiterals(unittest.TestCase):
         self.assertFalse(image_translation.translatable("help@example.com"))
 
 
+class TestDamagedLiterals(unittest.TestCase):
+    def translated(self, text, reply):
+        blocks = [image_translation.Block([(text, (0, 0, 9, 9))])]
+        with mock.patch.object(translator, "translate", reply):
+            image_translation.translate_blocks(blocks, "es")
+        return blocks[0].translation
+
+    def test_email_that_loses_its_at_sign_is_restored(self):
+        self.assertEqual(
+            self.translated("Contact: maria.prueba@example.com now",
+                            lambda *_: "Contacto: maria.pruebaexample.com ahora"),
+            "Contacto: maria.prueba@example.com ahora")
+
+    def test_unrecognisable_email_is_kept_out_of_the_translator(self):
+        def reply(text, *_):
+            return "correo perdido" if "@" in text else f"<{text}>"
+
+        self.assertEqual(self.translated("write ana@a.com today", reply),
+                         "<write> ana@a.com <today>")
+
+
+class TestCyrillic(unittest.TestCase):
+    def test_lines_the_main_reader_lost_come_from_the_slavic_one(self):
+        rows = [("En diferentes", (0, 0, 90, 18), 0.99, []),
+                ("LU .", (0, 30, 200, 18), 0.84, [])]
+        others = [("En diferentes", (0, 0, 90, 18), 0.97, []),
+                  ("FLUХ и совместимых модулей.", (0, 30, 200, 18), 0.94, []),
+                  ("Прошивка ESР32", (0, 60, 200, 18), 0.99, [])]
+        self.assertEqual(
+            [row[0] for row in ocr_engine._prefer_cyrillic(rows, others)],
+            ["En diferentes", "FLUX и совместимых модулей.", "Прошивка ESP32"])
+
+
 class TestPrivacy(unittest.TestCase):
     def test_detects_personal_data_and_ignores_ordinary_text(self):
         for text in ("escribe a ana@ejemplo.com", "Tel. +34 612 345 678",
