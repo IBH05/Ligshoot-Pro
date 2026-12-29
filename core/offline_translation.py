@@ -49,6 +49,21 @@ _WORDS = {
                     "be it not from was were will can".split()),
 }
 _PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
+# Al vocabulario de en→es le faltan «Ú», «Í» y «Ó»: «Última» salía «ltima».
+_LOST_CAPITAL = re.compile(
+    r"(^|[.!?¿¡:«\"(]\s*)(ltim[oa]s?|nic[oa]s?|til(?:es)?|ndices?|tems?|ptim[oa]s?|rgan[oa]s?)\b")
+_CAPITALS = {"l": "Ú", "n": "Ú", "t": "Ú", "p": "Ó", "r": "Ó"}
+# Viñetas y numeración: el modelo las pierde; se apartan y se reponen.
+_BULLET = re.compile(r"^((?:[•·▪●◦‣*–-]|\d{1,2}[.)])\s+)")
+# Textos sueltos de interfaz que sin contexto salen mal (línea entera).
+_GLOSSARY = {
+    "es": {"learn more": "Más información", "out of stock": "Agotado"},
+    "en": {"configuración": "Settings", "ajustes": "Settings"},
+}
+# Términos que se traducen literalmente: (está en el origen, lo que sale, lo correcto).
+_TERMS = {"es": [("pull request", "solicitud de retiro", "pull request"),
+                 ("pull request", "solicitud de extracción", "pull request")],
+          "en": []}
 _loaded = {}
 _lock = threading.Lock()
 
@@ -132,26 +147,59 @@ def _pending(lines, target):
             for line, guess in zip(lines, guesses)]
 
 
+def _restore_capitals(text):
+    def capital(match):
+        word = match.group(2)
+        letter = "Í" if word.startswith(("ndice", "tem")) else _CAPITALS[word[0]]
+        return match.group(1) + letter + word
+    return _LOST_CAPITAL.sub(capital, text)
+
+
+def _finish(source, result, target):
+    """Arreglos sobre lo que devuelve el modelo."""
+    if target == "es":
+        result = _restore_capitals(result)
+    for term, wrong, right in _TERMS[target]:
+        if term in source.lower():
+            result = result.replace(wrong, right)
+    return result
+
+
 def translate(text, target="es"):
     """Traduce conservando las líneas; el origen es el idioma contrario."""
     original = [line.strip() for line in text.split("\n")]
     pending = _pending(original, target)
     if not any(pending):
         return text
+    bullets = [_BULLET.match(line) for line in original]
+    bare = [line[m.end():] if m else line for line, m in zip(original, bullets)]
+    glossary = _GLOSSARY[target]
+    known = [glossary.get(line.lower()) if wanted else None
+             for line, wanted in zip(bare, pending)]
     # En mayúsculas el modelo se equivoca: se traduce en minúsculas.
     shouting = [line.isupper() and sum(c.isalpha() for c in line) > 3
-                for line in original]
-    lines = [_SENTENCE.split(line.capitalize() if loud else line) if wanted else []
-             for line, wanted, loud in zip(original, pending, shouting)]
-    with _lock:
-        translator, source, output = _load(target)
-        batch = [source.encode(s, out_type=str) + ["</s>"]
-                 for sentences in lines for s in sentences]
-        results = translator.translate_batch(batch, beam_size=4,
-                                             replace_unknowns=True)
-        translated = iter([output.decode(r.hypotheses[0]) for r in results])
+                for line in bare]
+    lines = [_SENTENCE.split(line.capitalize() if loud else line)
+             if wanted and not fixed else []
+             for line, wanted, loud, fixed in zip(bare, pending, shouting, known)]
+    translated = iter([])
+    if any(lines):
+        with _lock:
+            translator, source, output = _load(target)
+            batch = [source.encode(s, out_type=str) + ["</s>"]
+                     for sentences in lines for s in sentences]
+            results = translator.translate_batch(batch, beam_size=4,
+                                                 replace_unknowns=True)
+            translated = iter([output.decode(r.hypotheses[0]) for r in results])
     done = []
-    for line, sentences, loud in zip(original, lines, shouting):
-        result = " ".join(next(translated) for _ in sentences) if sentences else line
-        done.append(result.upper() if loud and sentences else result)
+    for line, mark, sentences, loud, fixed in zip(original, bullets, lines, shouting, known):
+        if fixed:
+            result = fixed
+        elif sentences:
+            result = _finish(line, " ".join(next(translated) for _ in sentences), target)
+        else:
+            done.append(line)
+            continue
+        result = result.upper() if loud else result
+        done.append((mark.group(1) if mark else "") + result)
     return "\n".join(done)

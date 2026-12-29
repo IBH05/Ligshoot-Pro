@@ -49,6 +49,12 @@ PAIRS = [
      "Este video no está disponible en tu país."),
     ("• Unlimited storage", "• Almacenamiento ilimitado"),
     ("Free shipping on orders over $50.", "Envío gratis en pedidos superiores a 50 $."),
+    # Añadidas después de los arreglos, para ver si valen fuera de los casos vistos.
+    ("Latest version", "Última versión"),
+    ("Only you can see this.", "Únicamente tú puedes ver esto."),
+    ("Items in your cart", "Artículos en tu carrito"),
+    ("1. Open the settings menu.", "1. Abre el menú de configuración."),
+    ("- Index of files", "- Índice de archivos"),
 ]
 
 
@@ -88,14 +94,6 @@ def main():
         if not offline.installed(target):
             offline.download(target)
     measure("actual", offline.translate)
-    translator, source, output = offline._load("es")
-    for text in ("Last updated 2 hours ago", "Latest version", "Ultimately, only you can decide."):
-        tokens = source.encode(text, out_type=str) + ["</s>"]
-        for replace in (True, False):
-            found = translator.translate_batch([tokens], beam_size=4, replace_unknowns=replace)[0]
-            print(f"fichas {replace} {text!r}: {found.hypotheses[0]} -> {output.decode(found.hypotheses[0])!r}")
-    for piece in ("▁Ú", "Ú", "▁É", "▁Á", "▁Í", "▁Ó", "▁¿", "▁¡"):
-        print(f"pieza {piece!r}: id {output.piece_to_id(piece)} (desconocida: {output.unk_id()})")
 
 
 if __name__ == "__main__":
