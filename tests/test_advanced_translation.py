@@ -138,6 +138,41 @@ class SetupTest(unittest.TestCase):
             self.assertFalse((self.folder / "otro").exists())
             server.shutdown()
 
+    def test_a_passing_failure_is_retried_and_a_missing_file_is_not(self):
+        data = os.urandom(3 << 20)
+        replies = [502, "corta", 206]
+        ranges, told = [], []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                reply = replies.pop(0)
+                begin = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+                ranges.append(begin)
+                self.send_response(200 if reply == "corta" else reply)
+                self.end_headers()
+                if reply == "corta":
+                    self.wfile.write(data[:2 << 20])
+                elif reply == 206:
+                    self.wfile.write(data[begin:])
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, \
+                mock.patch.object(advanced, "RETRY_AFTER", (0, 0)), \
+                mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/m"
+            target = self.folder / "m"
+            advanced._fetch(url, hashlib.sha256(data).hexdigest(), len(data), target, told.append)
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual((ranges, sum(told)), ([0, 0, 2 << 20], len(data)))
+            replies[:] = [404]
+            with self.assertRaises(OSError):
+                advanced._fetch(url, "0" * 64, 9, self.folder / "otro", told.append)
+            self.assertEqual(replies, [])
+            server.shutdown()
+
     def test_only_the_server_is_unpacked(self):
         package = self.folder / "p.zip"
         with zipfile.ZipFile(package, "w") as archive:

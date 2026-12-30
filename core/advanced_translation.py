@@ -10,6 +10,7 @@ gráfica o el procesador, y se recuerda.
 
 import ctypes
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -55,6 +56,7 @@ MODELS = {
 SLOTS = 4               # párrafos a la vez
 CONTEXT = 2560          # fichas, a repartir entre todos
 MAX_CHARS = 600         # más largo se parte por frases
+RETRY_AFTER = (2, 5, 15)        # segundos entre intentos de descarga
 BUDGET = 75             # segundos para una captura, carga incluida; el motor corta a los 120
 CACHE_SIZE = 500
 LANGUAGES = {"es": "Spanish", "en": "English", "fr": "French", "de": "German",
@@ -162,7 +164,27 @@ def installed():
 
 
 def _fetch(url, expected, size, destination, advance):
-    """Descarga con comprobación; si se cortó, sigue donde se quedó."""
+    """Descarga; un corte pasajero se reintenta solo, desde donde se quedó."""
+    told = 0
+
+    def reached(have):
+        nonlocal told
+        if have > told:         # al reintentar no se cuenta dos veces
+            advance(have - told)
+            told = have
+
+    for wait in (*RETRY_AFTER, None):
+        try:
+            return _fetch_once(url, expected, size, destination, reached)
+        except (OSError, http.client.HTTPException) as exc:
+            # 4xx: el archivo no está o no se permite; insistir no sirve.
+            if wait is None or 400 <= getattr(exc, "code", 0) < 500:
+                raise OSError(str(exc)) from exc
+            log.info("Descarga cortada (%s): se reintenta", exc)
+            time.sleep(wait)
+
+
+def _fetch_once(url, expected, size, destination, reached):
     part = destination.with_name(destination.name + ".part")
     digest = hashlib.sha256()
     have = 0
@@ -177,12 +199,15 @@ def _fetch(url, expected, size, destination, advance):
     with urllib.request.urlopen(request, timeout=60) as response:
         if have and response.status != 206:     # no admite seguir: desde cero
             digest, have = hashlib.sha256(), 0
-        advance(have)
+        reached(have)
         with part.open("ab" if have else "wb") as out:
             while block := response.read(1 << 20):
                 out.write(block)
                 digest.update(block)
-                advance(len(block))
+                have += len(block)
+                reached(have)
+    if have < size:             # la conexión se cerró sin avisar: queda para seguir
+        raise OSError("la descarga llegó incompleta")
     if digest.hexdigest() != expected:
         part.unlink()
         raise RuntimeError("El archivo descargado no es el esperado. Vuelve a intentarlo.")
