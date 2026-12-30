@@ -1,0 +1,104 @@
+"""La traducción avanzada de punta a punta (Windows): descargar, ajustar,
+traducir una captura sin internet y comprobar que no queda nada abierto.
+
+Uso: python motor/probar_avanzada.py ruta/a/motor.exe
+     python motor/probar_avanzada.py ligero     (el modelo de los equipos con poca memoria)
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+LIGHT = """import sys; sys.path[:0] = ["motor", "."]
+from core import advanced_translation as a
+a.size_for = lambda _: "ligero"
+import motor; motor.main()"""
+TEXTS = ["The weather is very nice today and the garden looks beautiful.",
+         "The patient was discharged after his condition improved.",
+         "Your free trial ends tomorrow. Upgrade to keep your data.",
+         "He finally got the hang of it after a couple of tries."]
+
+
+def picture():
+    image = np.full((420, 1200, 4), 255, np.uint8)
+    for row, text in enumerate(TEXTS):
+        cv2.putText(image, text, (30, 60 + row * 100), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
+                    (0, 0, 0, 255), 2, cv2.LINE_AA)
+    return image
+
+
+def servers():
+    found = subprocess.run(["tasklist", "/FI", "IMAGENAME eq llama-server.exe"],
+                           capture_output=True, text=True, errors="replace").stdout
+    return found.count("llama-server.exe")
+
+
+def check(ok, what):
+    print(("ok    " if ok else "FALLA ") + what, flush=True)
+    if not ok:
+        sys.exit(1)
+
+
+def main():
+    command = [sys.executable, "-c", LIGHT] if sys.argv[1] == "ligero" else sys.argv[1:]
+    data = tempfile.mkdtemp()
+    environment = {**os.environ, "QUICKSNAP_DATA_DIR": data}
+
+    def start():
+        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment)
+
+    def ask(request, payload=b""):
+        motor.stdin.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n" + payload)
+        motor.stdin.flush()
+        response = json.loads(motor.stdout.readline())
+        motor.stdout.read(response["bytes"])
+        return response
+
+    image = picture()
+    height, width = image.shape[:2]
+
+    def translate(label, target="es"):
+        begun = time.monotonic()
+        answer = ask({"cmd": "translate", "width": width, "height": height, "target": target,
+                      "offline": True, "advanced": True}, image.tobytes() * 2)
+        print(f"dato  {label}: {time.monotonic() - begun:.1f} s · aviso: {answer.get('notice')!r}")
+        check(answer["ok"], f"{label}: {answer.get('error', 'responde')}")
+        return " ".join(line["text"] for line in answer["lines"])
+
+    motor = start()
+    begun = time.monotonic()
+    check(ask({"cmd": "download", "target": "advanced"})["ok"], "empieza la descarga")
+    while (state := ask({"cmd": "status"}))["target"]:
+        time.sleep(1)
+    print(f"dato  descargar y ajustar: {time.monotonic() - begun:.0f} s · {state['advanced']}")
+    check(state["advanced"]["installed"] and not state["error"], f"instalada {state['error']}")
+
+    text = translate("primera traducción")
+    print("     ", text)
+    # Sin OPUS-MT descargado ni internet, solo puede haberla hecho el modelo.
+    check(all(word in text.lower() for word in ("jardín", "paciente", "datos")), "traduce sin internet")
+    translate("otro idioma, con el modelo ya abierto", "fr")
+    check(servers() == 1, "un solo servidor abierto")
+
+    motor.kill()            # como hace la app al cerrarlo por inactividad
+    motor.wait()
+    time.sleep(2)
+    check(servers() == 0, "al matar el motor se cierra también el servidor")
+
+    motor = start()
+    translate("tras reabrir el motor")
+    check(ask({"cmd": "remove"})["ok"], "se puede quitar")
+    check(servers() == 0 and not (Path(data) / "models" / "hy_mt3").exists(), "quitarla libera el disco")
+    motor.stdin.close()
+    motor.wait(30)
+
+
+if __name__ == "__main__":
+    main()

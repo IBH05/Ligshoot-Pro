@@ -19,7 +19,22 @@ export interface Models {
   target: string | null;
   percent: number;
   error: string;
+  advanced: {
+    supported: boolean;
+    installed: boolean;
+    /** MB de descarga y de memoria. */
+    size: number;
+    memory: number;
+    light: boolean;
+    device: string;
+    /** Segundos por frase medidos en este equipo. */
+    seconds: number | null;
+  };
 }
+
+/** Encendida salvo que se apague; sin descargar, el motor la ignora. */
+export const advancedOn = () => localStorage.getItem("advanced") !== "0";
+export const setAdvanced = (on: boolean) => localStorage.setItem("advanced", on ? "1" : "0");
 
 /** Manda una petición al motor de Python. La respuesta: longitud, JSON y, si hay, imagen. */
 export async function askEngine<T = Reply>(request: Record<string, unknown>, images: HTMLCanvasElement[] = []) {

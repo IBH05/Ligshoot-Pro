@@ -4,14 +4,41 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - tools/avanzada_bench.py
+      - core/advanced_translation.py
+      - motor/probar_avanzada.py
       - .github/workflows/avanzada-bench.yml
 
 permissions:
   contents: read
 
 jobs:
+  probar:
+    name: De punta a punta (${{ matrix.size }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [normal, ligero]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - if: matrix.size == 'normal'
+        run: |
+          python motor/empaquetar.py
+          python motor/probar_avanzada.py motor/dist/motor/motor.exe
+      - if: matrix.size == 'ligero'
+        run: python motor/probar_avanzada.py ligero
+
+  # Comparar versiones del modelo: solo a mano.
   bench:
+    if: github.event_name == 'workflow_dispatch'
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 20

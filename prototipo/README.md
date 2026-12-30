@@ -90,7 +90,7 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
 - **Leer texto** (`T`): copia el texto y lo muestra al lado. Lee letra latina, china,
   japonesa y cirílica.
 - **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción al español sobre la región;
-  otra vez, vuelve al original. Sin internet solo se traduce desde inglés; lo que esté en otro alfabeto
+  otra vez, vuelve al original. Sin internet y sin la traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto
   se deja como está y se avisa.
 - **Lens** (`L`): manda la región a Google Lens en el navegador.
 
@@ -157,9 +157,35 @@ reiniciar.
 lo escribe traducido sobre el original. Lo hace el OCR y el traductor de la app actual,
 en un proceso aparte (`motor/`) que se cierra tras 5 minutos sin uso para soltar la memoria. Lo censurado no se lee ni se envía. La traducción en
 línea manda el texto a Google. **Censurar** (`Ctrl+H`) tapa correos, teléfonos, tarjetas
-y claves que reconozca: es una ayuda, revisa que no falte nada. En **Sin internet…** se
+y claves que reconozca: es una ayuda, revisa que no falte nada. En **Traductor…** se
 descarga el traductor inglés ⇄ español (235 MB por sentido, compartido con la app
 actual), que actúa si la línea falla, o siempre.
+
+### Traducción avanzada (opcional, gratis)
+
+En **Ajustes → Traducción en tu equipo**, o en **Traductor…** del editor, se descarga
+Hy-MT3 1.8B, un modelo que traduce con más naturalidad y sin límites. Todo ocurre en tu
+equipo, tengas internet o no; el texto no sale. El orden al traducir es:
+
+1. Azure, si lo configuraste y no marcaste «siempre sin internet».
+2. La avanzada, si está descargada y encendida.
+3. La de siempre: Google en línea, o la rápida sin internet. También hace lo que la
+   avanzada no pueda, y se avisa.
+
+De español a inglés usa la rápida si la tienes: acierta más y es inmediata.
+
+| Memoria del equipo | Modelo | Descarga | Memoria al traducir |
+|---|---|---|---|
+| 8 GB o más | normal (Q4) | 1,4 GB | 1,6 GB |
+| menos de 8 GB | ligero (Q3), algo menos preciso | 1 GB | 1,25 GB |
+
+Al terminar la descarga prueba la tarjeta gráfica y el procesador, y se queda con lo más
+rápido. Traduce varios párrafos a la vez, con prioridad baja para no frenar lo demás, y se
+cierra con el motor tras 5 minutos sin uso. Si no hay memoria libre, usa la de siempre.
+**Quitar** borra la descarga. Solo Windows de 64 bits (Intel/AMD).
+
+Licencias: Hy-MT3, de Tencent, Apache 2.0; la versión ligera la convirtió mradermacher;
+llama.cpp, MIT. Se bajan de Hugging Face y GitHub, con versión y huella fijas.
 
 ## Probarlo sin instalar nada
 

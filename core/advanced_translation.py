@@ -40,16 +40,22 @@ RUNTIME_TAG = "b13810"
 _WANTED = re.compile(r"^(llama-server(-impl)?|llama|llama-common|mtmd|ggml.*|libomp.*|LICENSE.*)"
                      r"(\.exe|\.dll|)$", re.IGNORECASE)
 _HF = "https://huggingface.co/{}/resolve/{}/{}"
-# tamaño -> (dirección, huella, bytes, MB de memoria al traducir)
+# tamaño -> (dirección, huella, bytes, MB de memoria al traducir, opciones)
 MODELS = {
     "normal": (_HF.format("tencent/Hy-MT3-1.8B-GGUF", "02969629feae5b30a9c084179517a5de188f8862",
                           "Hy-MT3-1.8B-Q4_K_M.gguf"),
-               "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942", 1348432160, 1800),
+               "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942", 1348432160, 1600, ()),
+    # Algo menos precisa; con menos bits (IQ2) ya inventa palabras.
+    "ligero": (_HF.format("mradermacher/Hy-MT3-1.8B-i1-GGUF",
+                          "cd6e3cb93f4c2d90bcc474d1f2fd95ec2d52c2af", "Hy-MT3-1.8B.i1-Q3_K_M.gguf"),
+               "41d295931796d3f82a24268646f87911b9dc360ebc1dc06fa310f0453e3a5a66", 951023424, 1250,
+               # Trae mal la marca de fin («$») y sin esto no termina nunca.
+               ("--override-kv", "tokenizer.ggml.eos_token_id=int:120020")),
 }
 SLOTS = 4               # párrafos a la vez
 CONTEXT = 2560          # fichas, a repartir entre todos
 MAX_CHARS = 600         # más largo se parte por frases
-BUDGET = 80             # segundos para una captura; el motor corta a los 120
+BUDGET = 75             # segundos para una captura, carga incluida; el motor corta a los 120
 CACHE_SIZE = 500
 LANGUAGES = {"es": "Spanish", "en": "English", "fr": "French", "de": "German",
              "it": "Italian", "pt": "Portuguese", "ca": "Catalan", "ja": "Japanese",
@@ -133,7 +139,7 @@ def supported():
 
 def size_for(total_mb):
     """Qué tamaño del modelo conviene a un equipo con esa memoria."""
-    return "ligero" if total_mb < 7500 and "ligero" in MODELS else "normal"
+    return "ligero" if total_mb < 7500 else "normal"
 
 
 def _program():
@@ -186,7 +192,7 @@ def _fetch(url, expected, size, destination, advance):
 def download(progress=None):
     """Instala programa y modelo. Llamar fuera del hilo de la interfaz."""
     size = size_for(memory_mb()[0])
-    model_url, model_hash, model_bytes, _ = MODELS[size]
+    model_url, model_hash, model_bytes, *_ = MODELS[size]
     total, done = RUNTIME[2] + model_bytes, 0
     folder().mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(folder()).free < total * 1.2:
@@ -271,7 +277,8 @@ class Server:
         # Las librerías de Visual C++ vienen con el motor empaquetado.
         environment["PATH"] = os.pathsep.join(
             [getattr(sys, "_MEIPASS", ""), environment.get("PATH", "")]).strip(os.pathsep)
-        flags = 0x0800_0000 if sys.platform == "win32" else 0   # sin consola
+        # Sin consola y con menos prioridad: que el resto del equipo no se atasque.
+        flags = 0x0800_4000 if sys.platform == "win32" else 0
         self.process = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, env=environment, creationflags=flags)
@@ -280,7 +287,7 @@ class Server:
     # Sin proxy: es este mismo equipo.
     _open = staticmethod(urllib.request.build_opener(urllib.request.ProxyHandler({})).open)
 
-    def wait(self, seconds=90):
+    def wait(self, seconds=40):
         limit = time.monotonic() + seconds
         while time.monotonic() < limit:
             if self.process.poll() is not None:
@@ -333,11 +340,15 @@ def graphics(program):
     return re.findall(r"^\s+(Vulkan\d+):", out, re.MULTILINE)
 
 
-def _time_setup(program, model, setup):
+def _start(size, setup, seconds=40):
+    return Server(_program(), _model_file(size), extra=MODELS[size][4], **setup).wait(seconds)
+
+
+def _time_setup(size, setup):
     """Segundos que tarda en traducir la muestra, o None si falla o traduce mal."""
     server = None
     try:
-        server = Server(program, model, **setup).wait(60)
+        server = _start(size, setup, 60)
         start = time.monotonic()
         found = _ask_all(server, _SAMPLE, "es", start + 40)
         seconds = time.monotonic() - start
@@ -352,22 +363,26 @@ def _time_setup(program, model, setup):
             server.stop()
 
 
+def _plain_setup():
+    # La mitad de los hilos suele equivaler a los núcleos de verdad.
+    return {"threads": max(2, (os.cpu_count() or 4) // 2)}
+
+
 def tune():
     """Mide las opciones de este equipo y guarda la más rápida."""
-    program, model = _program(), _model_file(installed_size())
+    size = installed_size()
     logical = os.cpu_count() or 4
-    # La mitad de los hilos suele equivaler a los núcleos de verdad.
-    options = [{"threads": max(2, logical // 2)}]
+    options = [_plain_setup()]
     if logical <= 8:
         options.append({"threads": logical})
-    options += [{"gpu": device} for device in graphics(program)[:2]]
+    options += [{"gpu": device} for device in graphics(_program())[:2]]
     results = [(seconds, setup) for setup in options
-               if (seconds := _time_setup(program, model, setup)) is not None]
+               if (seconds := _time_setup(size, setup)) is not None]
     if not results:
         raise RuntimeError("la traducción avanzada no funciona en este equipo")
     seconds, setup = min(results, key=lambda r: r[0])
     log.info("Traducción avanzada: %s", [(round(s, 1), o) for s, o in results])
-    saved = {"runtime": RUNTIME_TAG, "model": model.name, "setup": setup,
+    saved = {"runtime": RUNTIME_TAG, "model": _model_file(size).name, "setup": setup,
              "seconds": round(seconds, 2)}
     (folder() / "ajuste.json").write_text(json.dumps(saved), encoding="utf-8")
     return setup
@@ -393,22 +408,60 @@ def _running():
     if memory_mb()[1] < MODELS[size][3] * 0.8:
         raise RuntimeError("no hay memoria libre suficiente")
     saved = tuned()
-    setup = saved["setup"] if saved else tune()
+    setup = saved["setup"] if saved else _plain_setup()
     try:
-        _server = Server(_program(), _model_file(size), **setup).wait()
+        _server = _start(size, setup)
     except RuntimeError:
-        # P. ej. cambió la tarjeta o su controlador: se vuelve a medir la próxima vez.
+        # P. ej. cambió la tarjeta o su controlador: la próxima vez, solo el procesador.
         (folder() / "ajuste.json").unlink(missing_ok=True)
         raise
     return _server
 
 
-def close():
+def _stop():
     global _server
+    if _server:
+        _server.stop()
+    _server = None
+
+
+def close():
     with _lock:
-        if _server:
-            _server.stop()
-        _server = None
+        _stop()
+
+
+def prepare():
+    """Tras instalar: ajusta a este equipo."""
+    with _lock:
+        _stop()
+        tune()
+
+
+def warm():
+    """Va abriendo el servidor mientras se lee la imagen. Los fallos salen al traducir."""
+    try:
+        with _lock:
+            _running()
+    except (RuntimeError, OSError) as exc:
+        log.info("Precarga: %s", exc)
+
+
+def remove():
+    """Borra programa y modelo para recuperar el disco."""
+    with _lock:
+        _stop()
+        shutil.rmtree(folder(), ignore_errors=True)
+
+
+def status():
+    size = installed_size() or size_for(memory_mb()[0])
+    saved = tuned() if installed() else None
+    return {"supported": supported(), "installed": installed(),
+            "size": (RUNTIME[2] + MODELS[size][2]) // 1_000_000, "memory": MODELS[size][3],
+            "light": size == "ligero",
+            "device": "" if not saved else "gráfica" if saved["setup"].get("gpu") else "procesador",
+            # Por párrafo corto, traduciendo varios a la vez.
+            "seconds": round(saved["seconds"] / len(_SAMPLE), 1) if saved else None}
 
 
 # -- Traducir ----------------------------------------------------------

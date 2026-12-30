@@ -1,7 +1,7 @@
 /** Anotar sobre la selección, sin abrir el editor. Las posiciones son físicas, de escritorio. */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { askEngine } from "./editor/engine";
+import { advancedOn, askEngine } from "./editor/engine";
 import { bounds, empty, hides, moved, type Item, type Kind } from "./editor/model";
 import { serialize } from "./editor/persist";
 import { render } from "./editor/render";
@@ -60,7 +60,7 @@ export async function readRegion(rect: Rect, items: Item[], offline: boolean) {
 export async function translateRegion(rect: Rect, items: Item[], offline: boolean) {
   const image = await regionImage(rect);
   const covered = annotated(image, rect, items.filter(hides));
-  const found = await askEngine({ cmd: "translate", target: "es", offline }, [image, covered]);
+  const found = await askEngine({ cmd: "translate", target: "es", offline, advanced: advancedOn() }, [image, covered]);
   return { text: plain(found.lines), image: found.image!, notice: found.notice };
 }
 

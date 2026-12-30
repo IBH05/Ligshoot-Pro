@@ -95,7 +95,7 @@ def _around_literals(text, target, offline):
     return " ".join(part for pair in zip(pieces, literals) for part in pair if part)
 
 
-def _by_language(texts, target, offline, notices):
+def translate_texts(texts, target, offline, notices):
     """Traduce juntos solo los textos que parecen del mismo idioma.
 
     El servicio detecta un idioma por petición: con ruso e inglés mezclados
@@ -142,7 +142,7 @@ def translate_blocks(blocks, target, offline=False, provider=None, notices=None)
         return []
     texts = [b.text for b in wanted]
     results = (provider(texts) if provider
-               else _by_language(texts, target, offline, notices))
+               else translate_texts(texts, target, offline, notices))
     changed = []
     for block, result in zip(wanted, results):
         result = _restore_damaged(block.text, keep_literals(block.text, result))

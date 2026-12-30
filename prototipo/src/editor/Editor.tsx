@@ -10,7 +10,7 @@ import {
 import { render } from "./render";
 import { loadStyle, saveStyle } from "./style";
 import { load, store, type Translation, type Work, type Block, seal } from "./persist";
-import { askEngine } from "./engine";
+import { advancedOn, askEngine } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
 import "./editor.css";
@@ -295,7 +295,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     }
     setBusy("Traduciendo…");
     try {
-      const found = await askEngine({ cmd: "translate", target, offline }, [base, readable(base)]);
+      const found = await askEngine({ cmd: "translate", target, offline, advanced: advancedOn() }, [base, readable(base)]);
       setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
       show(translations.length);
       setTool("text-select");
@@ -798,7 +798,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         {history.doc.crop && (
           <button onClick={() => setHistory((h) => commit(h, { crop: null }))}>Quitar recorte</button>
         )}
-        <button onClick={() => setPanel(!panel)} aria-expanded={panel}>Sin internet…</button>
+        <button onClick={() => setPanel(!panel)} aria-expanded={panel}>Traductor…</button>
         <span className="space" />
         {cropping && (
           <>

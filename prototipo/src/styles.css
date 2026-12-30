@@ -167,3 +167,9 @@ button.danger { background: #b3362c; }
 .speller li button.suggestion:first-child { background: var(--accent); }
 .speller footer { display: flex; justify-content: flex-end; gap: 8px; }
 .speller button:disabled { opacity: 0.4; cursor: default; }
+.settings .translator { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.settings section.advanced { flex-direction: column; align-items: stretch; gap: 10px; background: none; border: 0; padding: 0; }
+.settings .advanced > div { flex-direction: row; justify-content: space-between; align-items: center; }
+.settings .advanced > div span { color: var(--text); font-size: 14px; font-weight: 600; }
+.settings .advanced label { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
+.settings .advanced small, .settings .advanced em { color: var(--muted); font-style: normal; font-size: 13px; line-height: 1.4; }

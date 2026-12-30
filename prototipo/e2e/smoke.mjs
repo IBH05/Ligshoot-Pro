@@ -244,7 +244,7 @@ try {
 
   // --- traductor sin internet --------------------------------------------
   const panel = main.locator(".offline");
-  await main.getByRole("button", { name: "Sin internet…" }).click();
+  await main.getByRole("button", { name: "Traductor…" }).click();
   await panel.locator("div").first().waitFor({ timeout: 30000 });
   const spanish = panel.locator("div").filter({ hasText: "Inglés → español" });
   if (await spanish.getByRole("button").count()) {
@@ -258,7 +258,7 @@ try {
   if (await spanish.getByText("Descargado").count()) {
     check(true, "el modelo se descarga y pasa la verificación");
     await panel.getByRole("checkbox").check();
-    await main.getByRole("button", { name: "Sin internet…" }).click();
+    await main.getByRole("button", { name: "Traductor…" }).click();
     await main.getByRole("button", { name: /Volver/ }).click();
     target = await open(TEXT, "The weather is very nice today|and the garden looks beautiful");
     system("hotkey");
