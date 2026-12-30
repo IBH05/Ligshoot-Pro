@@ -55,22 +55,56 @@ CASES = [
     ("ja", "es", "変更を保存しますか?", "¿Quieres guardar los cambios?"),
     ("zh", "es", "您的账户余额不足,请先充值。", "El saldo de tu cuenta es insuficiente; recárgala primero."),
 ]
+# Escritas antes de probar los términos; varias son trampas para ellos.
+RESERVE = [
+    ("en", "es", "Push your changes before the next build.", "Sube tus cambios antes de la próxima compilación."),
+    ("en", "es", "This release fixes a crash on startup.", "Esta versión corrige un cierre inesperado al iniciar."),
+    ("en", "es", "Upgrade your plan to add more seats.", "Mejora tu plan para añadir más usuarios."),
+    ("en", "es", "You're muted. Click the mic to speak.", "Estás silenciado. Haz clic en el micrófono para hablar."),
+    ("en", "es", "He pushed the door and went in.", "Empujó la puerta y entró."),
+    ("en", "es", "They want to build a new hospital.", "Quieren construir un nuevo hospital."),
+    ("en", "es", "The company will release its results on Monday.", "La empresa publicará sus resultados el lunes."),
+    ("en", "es", "The main door was closed.", "La puerta principal estaba cerrada."),
+    ("en", "es", "Merge conflict: resolve it and commit again.", "Conflicto de fusión: resuélvelo y vuelve a hacer commit."),
+    ("en", "es", "Swipe left to archive the chat.", "Desliza a la izquierda para archivar el chat."),
+]
+# Lo que aparece en el texto se le da al modelo como traducción de referencia.
+TERMS = {"build is": "compilación", "next build": "próxima compilación",
+         "pushed to": "subió cambios a", "push your changes": "sube tus cambios",
+         "release": "versión", "roll back": "revertir", "commit": "commit", "crash": "cierre inesperado",
+         "upgrade": "mejorar el plan"}
+CONTEXT = "The text comes from a computer screen (apps, websites, chats). Use an informal, natural Spanish."
 LANGUAGES = {"es": "Spanish", "en": "English"}
 # La petición que recomienda la ficha de Hy-MT3.
 PROMPT = ("Translate the following text into {language}. Note that you should only output "
           "the translated result without any additional explanation:\n\n{text}")
+WITH_CONTEXT = ("[Background Information]\n" + CONTEXT + "\n\nPlease translate the following text into "
+                "{language}, taking the provided background information into consideration.\n\n"
+                "[Source Text]\n{text}")
+
+
+def prompt(text, target, mode):
+    language = LANGUAGES[target]
+    if mode == "contexto":
+        return WITH_CONTEXT.format(language=language, text=text)
+    request = PROMPT.format(language=language, text=text)
+    known = [f"{a} translates to {b}" for a, b in TERMS.items()
+             if a in text.lower()] if mode == "términos" and target == "es" else []
+    return "Reference the following translations:\n" + "\n".join(known) + "\n\n" + request if known else request
 
 
 class Llama:
     """llama-server en este equipo, solo mientras dura la prueba."""
 
-    def __init__(self, server, model):
+    mode = ""
+
+    def __init__(self, server, model, *extra):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
         self.process = subprocess.Popen(
             [server, "-m", model, "--host", "127.0.0.1", "--port", str(self.port), "--jinja",
-             "-c", "4096", "-np", "1", "-t", str(min(4, os.cpu_count() or 4))],
+             "-c", "4096", "-np", "1", "-t", str(min(4, os.cpu_count() or 4)), *extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         start = time.perf_counter()
         while True:
@@ -84,8 +118,8 @@ class Llama:
         print(f"   listo en {time.perf_counter() - start:.1f} s")
 
     def translate(self, text, _source, target):
-        body = {"messages": [{"role": "user", "content": PROMPT.format(
-            language=LANGUAGES[target], text=text)}], "temperature": 0, "max_tokens": 400}
+        body = {"messages": [{"role": "user", "content": prompt(text, target, self.mode)}],
+                "temperature": 0, "max_tokens": 1500}
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/v1/chat/completions", json.dumps(body).encode(),
             {"Content-Type": "application/json"})
@@ -125,27 +159,46 @@ def engine(kind, arguments):
     return Ours()
 
 
+def score(chosen, cases, title, show=True):
+    results = []
+    for source, target, text, reference in cases:
+        start = time.perf_counter()
+        output = chosen.translate(text, source, target)
+        results.append((source, target, text, reference, output, time.perf_counter() - start))
+    print(f"== {title}")
+    groups = {}
+    for r in results:
+        groups.setdefault(f"{r[0]}→{r[1]}" if {r[0], r[1]} == {"en", "es"} else "otros→es", []).append(r)
+    for name, rows in groups.items():
+        print(f"   {name:<9} chrF {chrf([r[4] for r in rows], [r[3] for r in rows]):5.1f}"
+              f"   {sum(r[5] for r in rows) / len(rows):.2f} s por frase")
+    for r in results if show else ():
+        print(f"   {r[2]}\n      -> {r[4]}   ({r[5]:.1f} s)")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     kind, *arguments = sys.argv[1:] or ["actual"]
     chosen = engine(kind, arguments)
     try:
-        results = []
-        for source, target, text, reference in CASES:
+        score(chosen, CASES, kind, show=kind != "llama")
+        score(chosen, RESERVE, f"{kind}, reserva")
+        if kind != "llama":
+            return
+        english = [c for c in CASES if c[0] == "en"]
+        for chosen.mode in ("términos", "contexto"):
+            score(chosen, english, chosen.mode)
+            score(chosen, RESERVE, f"{chosen.mode}, reserva")
+        # Una pantalla entera de una vez, con un renglón por párrafo.
+        for chosen.mode in ("", "contexto"):
+            cases = english + RESERVE
             start = time.perf_counter()
-            output = chosen.translate(text, source, target)
-            results.append((source, target, text, reference, output, time.perf_counter() - start))
-        groups = {"en→es": [], "es→en": [], "otros→es": []}
-        for r in results:
-            groups[f"{r[0]}→{r[1]}" if {r[0], r[1]} == {"en", "es"} else "otros→es"].append(r)
-        print(f"== {kind} {' '.join(Path(a).name for a in arguments[1:])}")
-        for name, rows in groups.items():
-            score = chrf([r[4] for r in rows], [r[3] for r in rows])
-            print(f"   {name:<9} chrF {score:5.1f}   {sum(r[5] for r in rows) / len(rows):.2f} s por frase")
-        for r in results:
-            print(f"   {r[2]}\n      -> {r[4]}   ({r[5]:.1f} s)")
-        if kind == "llama":
-            print(f"   memoria máxima: {chosen.memory()} MB")
+            lines = chosen.translate("\n".join(c[2] for c in cases), "en", "es").split("\n")
+            lines = [line for line in lines if line.strip()]
+            print(f"== pantalla entera {chosen.mode}: {len(lines)} de {len(cases)} renglones, "
+                  f"chrF {chrf(lines, [c[3] for c in cases]):.1f}, {time.perf_counter() - start:.1f} s")
+            print("\n".join("   " + line for line in lines))
+        print(f"   memoria máxima: {chosen.memory()} MB")
     finally:
         if kind == "llama":
             chosen.process.kill()
