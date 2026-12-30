@@ -46,8 +46,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir modelo
-          gh release download -R ggml-org/llama.cpp -p '*bin-win-cpu-x64.zip' -D modelo
-          ls modelo
+          # La última versión puede estar aún publicándose: la primera que lo tenga.
+          for tag in $(gh release list -R ggml-org/llama.cpp -L 15 --json tagName -q '.[].tagName'); do
+            gh release view "$tag" -R ggml-org/llama.cpp --json assets -q '.assets[].name' > nombres.txt
+            name=$(grep -iE 'win.*cpu.*x64.*\.zip$' nombres.txt | head -1 || true)
+            echo "$tag: ${name:-sin Windows CPU} ($(wc -l < nombres.txt) archivos)"
+            [ -n "$name" ] && break
+          done
+          [ -n "$name" ] || { grep -i win nombres.txt; exit 1; }
+          gh release download "$tag" -R ggml-org/llama.cpp -p "$name" -D modelo
           (cd modelo && 7z x -y ./*.zip > /dev/null)
           curl -sSLf -o modelo/m.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/${{ matrix.file }}"
           echo "${{ matrix.sha }}  modelo/m.gguf" | sha256sum -c
