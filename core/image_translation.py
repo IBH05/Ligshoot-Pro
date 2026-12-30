@@ -127,7 +127,7 @@ def translate_texts(texts, target, offline, notices, advance=None):
         for i, result in zip(indexes, found):
             results[i] = result
             if advance:
-                advance(i, result)
+                advance(i, result, i != indexes[-1])
     if problem:
         if not done:
             raise problem
@@ -160,7 +160,8 @@ def translate_blocks(blocks, target, offline=False, provider=None, notices=None,
     texts = [b.text for b in wanted]
     seen, ready = set(), []
 
-    def advance(index, result):
+    def advance(index, result, more=False):
+        """`more`: vienen otros enseguida; se enseñan todos juntos."""
         if index in seen:
             return
         seen.add(index)
@@ -168,7 +169,8 @@ def translate_blocks(blocks, target, offline=False, provider=None, notices=None,
         if result and _changes(block, _restore_damaged(
                 block.text, keep_literals(block.text, result))):
             ready.append(block)
-        progress(ready, len(seen), len(wanted))
+        if not more:
+            progress(ready, len(seen), len(wanted))
 
     advance = advance if progress else None
     results = (provider(texts, advance) if provider

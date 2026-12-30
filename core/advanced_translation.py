@@ -595,25 +595,25 @@ def estimate(texts, target):
 def translate(texts, target="es", budget=BUDGET, advance=None):
     """Una traducción por texto; None donde no se pudo. RuntimeError si no arranca.
 
-    `advance(i, traducción)` avisa de cada una en cuanto está.
+    `advance(i, traducción, siguen)` avisa de cada una en cuanto está; `siguen`
+    dice si detrás vienen otras que ya estaban listas.
     """
     if target not in LANGUAGES:
         raise RuntimeError("ese idioma no está disponible")
 
-    def tell(text, result):
-        for i, other in enumerate(texts):
-            if advance and other == text:
-                advance(i, result)
+    def tell(ready):
+        places = [i for i, text in enumerate(texts) if text in ready]
+        for i in places if advance else ():
+            advance(i, ready[texts[i]], i != places[-1])
 
     found = _known(texts, target)
-    for text, result in found.items():
-        tell(text, result)
+    tell(found)
     pending = [text for text in dict.fromkeys(texts) if text not in found]
     if pending:
         deadline = time.monotonic() + budget
         with _lock:
             results = _ask_all(_running(), pending, target, deadline,
-                               lambda i, result: tell(pending[i], result))
+                               lambda i, result: tell({pending[i]: result}))
         for text, result in zip(pending, results):
             found[text] = result
             if result:

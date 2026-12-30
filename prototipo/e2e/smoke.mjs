@@ -306,7 +306,7 @@ try {
       } }));
       return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
     });
-    check(parts.seen.length > 0 && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
+    check(parts.seen[0]?.startsWith("8 ") && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
   }

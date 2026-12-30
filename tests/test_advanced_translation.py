@@ -249,7 +249,7 @@ class MotorTest(unittest.TestCase):
         told = []
         with mock.patch.object(advanced, "_running", return_value=FakeServer()):
             found = advanced.translate(["Save", "one thing", "cae now", "one thing"],
-                                       advance=lambda i, result: told.append((i, result)))
+                                       advance=lambda i, result, more: told.append((i, result)))
         self.assertEqual(sorted(told, key=lambda t: t[0]), list(enumerate(found)))
         self.assertEqual(told[0], (0, "Guardar"))
 
@@ -285,6 +285,16 @@ class MotorTest(unittest.TestCase):
             self.assertAlmostEqual(advanced.estimate(advanced._SAMPLE, "es"), 2.0)
             self.assertAlmostEqual(advanced.estimate(advanced._SAMPLE * 3, "es"), 2.0)
             self.assertEqual(advanced.estimate(["Save"], "es"), 0)
+
+    def test_a_batch_is_shown_whole(self):
+        blocks = [image_translation.Block([(f"The garden number {i} is closed", (0, i * 20, 90, 18))])
+                  for i in range(20)]
+        shown = []
+        with mock.patch.object(image_translation.translator, "translate",
+                               side_effect=lambda text, *_: "\n".join("ES " + t for t in text.split("\n"))):
+            image_translation.translate_blocks(
+                blocks, "es", True, progress=lambda ready, done, total: shown.append((len(ready), done, total)))
+        self.assertEqual(shown, [(8, 8, 20), (16, 16, 20), (20, 20, 20)])
 
     def test_progress_sends_only_what_changed(self):
         base = np.full((200, 400, 3), 255, np.uint8)

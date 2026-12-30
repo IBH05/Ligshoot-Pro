@@ -153,7 +153,8 @@ def _advanced(texts, target, offline, notices, advance=None):
     if rest:
         for i, result in zip(rest, advanced_translation.translate(
                 [texts[i] for i in rest], target,
-                advance=advance and (lambda i, result: result and advance(rest[i], result)))):
+                advance=advance and (
+                    lambda i, result, more: result and advance(rest[i], result, more)))):
             results[i] = result
     lost = [i for i, result in enumerate(results) if result is None]
     if lost:
