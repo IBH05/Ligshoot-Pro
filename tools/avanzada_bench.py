@@ -60,6 +60,33 @@ def measure(title, model, slots, extra=(), show=False, **setup):
         server.stop()
 
 
+TEMPLATE = Path(tempfile.gettempdir()) / "hy.jinja"
+TEMPLATE.write_text("<｜hy_begin▁of▁sentence｜>{% for m in messages %}{% if m['role'] == 'user' %}<｜hy_User｜>"
+                    "{{ m['content'] }}{% endif %}{% endfor %}<｜hy_Assistant｜>", encoding="utf-8")
+FIXED = ["--chat-template-file", str(TEMPLATE)]
+
+
+def diagnose(model, threads):
+    """Qué contesta en bruto, con su plantilla y con la oficial."""
+    import json
+    import urllib.request
+    for title, extra in (("suya", []), ("oficial", FIXED)):
+        server = advanced.Server(advanced._program(), model, extra=extra, threads=threads).wait()
+        try:
+            for path, body in (("/props", None), ("/v1/chat/completions", {
+                    "messages": [{"role": "user", "content": advanced.prompt("Save the file.", "es")}],
+                    "temperature": 0, "max_tokens": 40, "return_tokens": True, "__verbose": True})):
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{server.port}{path}", body and json.dumps(body).encode(),
+                    {"Content-Type": "application/json", "Authorization": f"Bearer {server._key}"})
+                reply = json.load(server._open(request, timeout=60))
+                keep = ({k: str(reply.get(k))[:700] for k in ("chat_template", "bos_token", "eos_token")}
+                        if body is None else reply["choices"][0])
+                print(title, path, json.dumps(keep, ensure_ascii=False), flush=True)
+        finally:
+            server.stop()
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     print(platform_name(), os.cpu_count(), "hilos", advanced.memory_mb(), "MB")
@@ -74,9 +101,9 @@ def main():
         other = advanced.folder() / name
         if not other.is_file():
             advanced._fetch(advanced._HF.format(repo, revision, name), sha, int(size), other, lambda _: None)
+        diagnose(other, half)
         measure("app, 4 a la vez", app, 4, threads=half)
-        measure(f"{name}, 4 a la vez", other, 4, threads=half, show=True)
-        measure(f"{name}, 4 a la vez, sin reordenar", other, 4, ["--no-repack"], threads=half)
+        measure(f"{name}, 4 a la vez", other, 4, FIXED, threads=half, show=True)
         return
     measure("app, de una en una", app, 1, threads=half)
     measure("app, 4 a la vez", app, 4, threads=half, show=True)
