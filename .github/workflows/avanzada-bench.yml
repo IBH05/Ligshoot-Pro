@@ -1,0 +1,34 @@
+name: Banco de la traducción avanzada
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/avanzada_bench.py
+      - .github/workflows/avanzada-bench.yml
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: app, args: "" }
+          - { name: Q4_0, args: "mradermacher/Hy-MT3-1.8B-i1-GGUF cd6e3cb93f4c2d90bcc474d1f2fd95ec2d52c2af Hy-MT3-1.8B.i1-Q4_0.gguf 5fff52702ce42216207f5e2df4f8d9b70de85377abbf0a77cc7dc450942a2d03 0" }
+          - { name: Q4_K_S, args: "mradermacher/Hy-MT3-1.8B-i1-GGUF cd6e3cb93f4c2d90bcc474d1f2fd95ec2d52c2af Hy-MT3-1.8B.i1-Q4_K_S.gguf b595c63ab5731cf55c86ffaf76f85a33f6c4ca1571659dbdcfa7b6da572ffa75 0" }
+          - { name: Q3_K_M, args: "mradermacher/Hy-MT3-1.8B-i1-GGUF cd6e3cb93f4c2d90bcc474d1f2fd95ec2d52c2af Hy-MT3-1.8B.i1-Q3_K_M.gguf 41d295931796d3f82a24268646f87911b9dc360ebc1dc06fa310f0453e3a5a66 0" }
+          - { name: IQ2_M, args: "mradermacher/Hy-MT3-1.8B-i1-GGUF cd6e3cb93f4c2d90bcc474d1f2fd95ec2d52c2af Hy-MT3-1.8B.i1-IQ2_M.gguf 8949c22c19fc7483bcbec9ef1defdcafc865cb9f3911f2fedb70604c40584b2a 0" }
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python tools/avanzada_bench.py ${{ matrix.args }}
