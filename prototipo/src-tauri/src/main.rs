@@ -506,10 +506,15 @@ async fn accept_drawn(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
         return Err("La imagen no llegó como datos binarios".into());
     };
+    // Vacíos, estos dos no llegan: sin anotaciones que guardar o sin nada tapado.
+    let optional = |name: &str| match request.headers().get(name) {
+        None => Ok(""),
+        Some(_) => header(name),
+    };
     let drawn = Drawn {
         rgba: rgba.clone(),
-        edits: header("edits")?.to_owned(),
-        hide: rects(header("hide")?).ok_or("Zonas tapadas ilegibles")?,
+        edits: optional("edits")?.to_owned(),
+        hide: rects(optional("hide")?).ok_or("Zonas tapadas ilegibles")?,
     };
     deliver(
         app.clone(),
@@ -1098,6 +1103,10 @@ fn main() {
                         let quick = is(&current.quick_hotkey);
                         // La ventana de delante, antes de que nada cambie.
                         let front = platform::foreground_window();
+                        if correct || quick {
+                            // Ya mismo, con el atajo aún pulsado.
+                            platform::mask_menu_key();
+                        }
                         std::thread::spawn(move || {
                             if quick {
                                 speller::quick(&app, front);

@@ -41,6 +41,9 @@ impl Drop for Engine {
 const CTRL: u16 = 0x11;
 const SHIFT: u16 = 0x10;
 const HOME: u16 = 0x24;
+const UP: u16 = 0x26;
+/// Renglones que se suben, como mucho, buscando el principio del párrafo.
+const WRAPPED_ROWS: usize = 40;
 const RIGHT: u16 = 0x27;
 const C: u16 = b'C' as u16;
 const V: u16 = b'V' as u16;
@@ -199,16 +202,55 @@ fn is_line_copy(text: &str) -> bool {
     text.ends_with('\n') && text.matches('\n').count() == 1
 }
 
-/// Selecciona desde el cursor hasta el principio de la línea y lo copia.
+/// De lo seleccionado al subir renglones: cuánto pertenece a párrafos de arriba
+/// (en pulsaciones de flecha) y cuánto al párrafo del cursor.
+fn split_paragraph(text: &str) -> (usize, &str) {
+    match text.rfind('\n') {
+        Some(end) => {
+            let (above, own) = text.split_at(end + 1);
+            (above.chars().filter(|&c| c != '\r').count(), own)
+        }
+        None => (0, text),
+    }
+}
+
+/// Con el renglón ya seleccionado, sube mientras sea el mismo párrafo: `Inicio`
+/// solo llega al principio del renglón que se ve.
+fn extend_to_paragraph(
+    clipboard: &mut arboard::Clipboard,
+    mut text: String,
+) -> Result<String, String> {
+    // Con tabulaciones o saltos no es un texto corrido (celdas de una hoja).
+    if text.is_empty() || text.contains(['\n', '\t']) {
+        return Ok(text);
+    }
+    for _ in 0..WRAPPED_ROWS {
+        platform::press(&[SHIFT, UP])?;
+        platform::press(&[SHIFT, HOME])?;
+        sleep(Duration::from_millis(50));
+        let longer = copy_selection(clipboard)?;
+        if longer.chars().count() <= text.chars().count() || !longer.ends_with(&text) {
+            break;
+        }
+        let (above, own) = split_paragraph(&longer);
+        if above > 0 {
+            platform::press_times(SHIFT, RIGHT, above)?;
+            return Ok(own.to_owned());
+        }
+        text = longer;
+    }
+    Ok(text)
+}
+
+/// Selecciona desde el cursor hasta el principio del párrafo y lo copia.
 fn select_line(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
     platform::press(&[SHIFT, HOME])?;
     sleep(Duration::from_millis(50));
     let text = copy_selection(clipboard)?;
-    Ok(if is_line_copy(&text) {
-        String::new()
-    } else {
-        text
-    })
+    if is_line_copy(&text) {
+        return Ok(String::new());
+    }
+    extend_to_paragraph(clipboard, text)
 }
 
 /// Deshace lo seleccionado con `select_line` y deja el cursor donde estaba.
@@ -309,7 +351,7 @@ fn fix_in_place(
     Ok(())
 }
 
-/// Corrige sin ventana la selección o, sin ella, la línea hasta el cursor.
+/// Corrige sin ventana la selección o, sin ella, el párrafo hasta el cursor.
 /// Se deshace con el Ctrl+Z del propio programa.
 pub fn quick(app: &AppHandle, target: isize) {
     if target == 0 || platform::is_console(target) {
@@ -507,6 +549,17 @@ mod tests {
         assert!(is_line_copy("toda la línea\r\n"));
         assert!(!is_line_copy("dos\nlíneas\n"));
         assert!(!is_line_copy("algo"));
+    }
+
+    #[test]
+    fn only_the_paragraph_of_the_cursor_is_taken() {
+        assert_eq!(
+            split_paragraph("un renglón y otro"),
+            (0, "un renglón y otro")
+        );
+        // El salto de Windows es una sola pulsación.
+        assert_eq!(split_paragraph("antes\r\neste"), (6, "este"));
+        assert_eq!(split_paragraph("a\nb\nc"), (4, "c"));
     }
 
     #[test]

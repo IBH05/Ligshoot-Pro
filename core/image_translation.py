@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from core import translator
+from core import offline_translation, translator
 
 _LITERAL = re.compile(r"https?://\S+|www\.\S+|[A-Za-z]:\\\S*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
@@ -76,24 +76,78 @@ def keep_literals(original, translated):
     return _LITERAL.sub(lambda m: next(literals, m.group()), translated)
 
 
-def translate_blocks(blocks, target, offline=False, provider=None):
+def _restore_damaged(original, translated):
+    """Un literal al que le falta la @ o le sobran espacios vuelve a su forma."""
+    for literal in _LITERAL.findall(original):
+        letters = [c for c in literal if c.isalnum()]
+        if literal not in translated and letters:
+            damaged = r"[\W_]{0,3}".join(map(re.escape, letters))
+            translated = re.sub(damaged, lambda _: literal, translated, count=1)
+    return translated
+
+
+def _around_literals(text, target, offline):
+    """Traduce lo que rodea a correos y enlaces, sin que el traductor los vea."""
+    pieces = [translator.translate(p.strip(), target, offline).strip()
+              if any(c.isalpha() for c in p) else p.strip()
+              for p in _LITERAL.split(text)]
+    literals = _LITERAL.findall(text) + [""]
+    return " ".join(part for pair in zip(pieces, literals) for part in pair if part)
+
+
+def _by_language(texts, target, offline, notices):
+    """Traduce juntos solo los textos que parecen del mismo idioma.
+
+    El servicio detecta un idioma por petición: con ruso e inglés mezclados
+    dejaba uno sin traducir. Lo que está en otro alfabeto y no se puede
+    traducir (sin internet) se deja como está y se dice en `notices`.
+    """
+    groups = {}
+    for i, text in enumerate(texts):
+        key = (translator.foreign(text), offline_translation.language_of(text))
+        groups.setdefault(key, []).append(i)
+    results = list(texts)
+    done, skipped, problem = 0, 0, None
+    for (foreign, _language), indexes in groups.items():
+        batch = [texts[i] for i in indexes]
+        try:
+            found = translator.translate("\n".join(batch), target, offline).split("\n")
+            if len(found) != len(batch):    # el servicio unió o partió líneas
+                found = [translator.translate(t, target, offline) for t in batch]
+        except RuntimeError as exc:
+            if not foreign:
+                raise
+            skipped, problem = skipped + len(batch), exc
+            continue
+        done += 1
+        for i, result in zip(indexes, found):
+            results[i] = result
+    if problem:
+        if not done:
+            raise problem
+        if notices is not None:
+            what = "1 párrafo" if skipped == 1 else f"{skipped} párrafos"
+            notices.append(f"Sin traducir {what}: {problem}")
+    return results
+
+
+def translate_blocks(blocks, target, offline=False, provider=None, notices=None):
     """Rellena `translation` y devuelve solo los bloques que cambian.
 
     `provider` (lista de textos -> lista) sustituye al traductor de siempre.
+    En `notices` se apunta lo que haya quedado sin traducir.
     """
     wanted = [b for b in blocks if translatable(b.text)]
     if not wanted:
         return []
     texts = [b.text for b in wanted]
-    if provider:
-        results = provider(texts)
-    else:
-        results = translator.translate("\n".join(texts), target, offline).split("\n")
-        if len(results) != len(texts):      # el servicio unió o partió líneas
-            results = [translator.translate(t, target, offline) for t in texts]
+    results = (provider(texts) if provider
+               else _by_language(texts, target, offline, notices))
     changed = []
     for block, result in zip(wanted, results):
-        result = keep_literals(block.text, result)
+        result = _restore_damaged(block.text, keep_literals(block.text, result))
+        if not provider and any(x not in result for x in _LITERAL.findall(block.text)):
+            result = _around_literals(block.text, target, offline)
         if result.strip() and result.strip().casefold() != block.text.strip().casefold():
             block.translation = result.strip()
             changed.append(block)

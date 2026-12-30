@@ -113,6 +113,13 @@ mod system {
         send(&down.chain(up).collect::<Vec<_>>())
     }
 
+    /// Soltar Alt sin nada en medio abre el menú del programa de delante (en el
+    /// Bloc de notas se traga el Ctrl+C que viene después). Una tecla sin
+    /// asignar, pulsada mientras sigue abajo, lo evita.
+    pub fn mask_menu_key() {
+        let _ = press(&[0xE8]);
+    }
+
     /// Pulsa `key` varias veces con `held` mantenida.
     pub fn press_times(held: u16, key: u16, times: usize) -> Result<(), String> {
         let mut strokes = vec![(held, false)];
@@ -505,6 +512,8 @@ mod system {
         None
     }
 
+    pub fn mask_menu_key() {}
+
     pub fn starts_with_system(_arg: &str) -> bool {
         false
     }
@@ -515,8 +524,8 @@ mod system {
 }
 
 pub use system::{
-    beep, class_name, cursor, focus, foreground_window, grab, is_console, memory_mb, press,
-    press_times, restore_clipboard, save_clipboard, set_cursor, set_start_with_system,
+    beep, class_name, cursor, focus, foreground_window, grab, is_console, mask_menu_key, memory_mb,
+    press, press_times, restore_clipboard, save_clipboard, set_cursor, set_start_with_system,
     starts_with_system, wait_keys_released, windows, Clipboard,
 };
 

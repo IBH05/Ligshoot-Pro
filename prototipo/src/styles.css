@@ -97,6 +97,16 @@ button.danger { background: #b3362c; }
 .drawn { position: absolute; pointer-events: none; }
 .stage.keep { cursor: default; }
 .toolbar { align-items: center; }
+.toolbar button { white-space: nowrap; }
+.reading {
+  position: absolute; width: 340px; max-height: 300px; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; cursor: default; background: #171a22f5; border: 1px solid #ffffff1c;
+  border-radius: 12px; box-shadow: 0 12px 40px #0009;
+}
+.reading header { display: flex; gap: 6px; align-items: center; }
+.reading header b { flex: 1; font-size: 13px; }
+.reading p { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 13px; line-height: 1.45; }
+.reading small { color: var(--muted); font-size: 11px; }
 .toolbar .tool { padding: 7px; display: grid; place-items: center; }
 .toolbar .tool.active { background: var(--accent); color: #fff; }
 .toolbar .tool:disabled { opacity: 0.35; }

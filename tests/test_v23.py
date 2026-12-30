@@ -13,7 +13,7 @@ from PyQt6.QtCore import Qt  # noqa: E402
 
 from test_v22 import OverlayCase, app  # noqa: E402  (prepara también sys.path)
 
-from core import image_translation, ocr_engine, privacy, translator  # noqa: E402
+from core import image_translation, ocr_engine, offline_translation, privacy, translator  # noqa: E402
 
 LINE = ("Please update your payment method", (20, 20, 250, 18))
 
@@ -61,6 +61,62 @@ class TestLiterals(unittest.TestCase):
             "Escribe a ayuda@example.com o https://a.io/equis")
         self.assertEqual(kept, "Escribe a help@example.com o https://a.io/x")
         self.assertFalse(image_translation.translatable("help@example.com"))
+
+
+class TestDamagedLiterals(unittest.TestCase):
+    def translated(self, text, reply):
+        blocks = [image_translation.Block([(text, (0, 0, 9, 9))])]
+        with mock.patch.object(translator, "translate", reply):
+            image_translation.translate_blocks(blocks, "es")
+        return blocks[0].translation
+
+    def test_email_that_loses_its_at_sign_is_restored(self):
+        self.assertEqual(
+            self.translated("Contact: maria.prueba@example.com now",
+                            lambda *_: "Contacto: maria.pruebaexample.com ahora"),
+            "Contacto: maria.prueba@example.com ahora")
+
+    def test_unrecognisable_email_is_kept_out_of_the_translator(self):
+        def reply(text, *_):
+            return "correo perdido" if "@" in text else f"<{text}>"
+
+        self.assertEqual(self.translated("write ana@a.com today", reply),
+                         "<write> ana@a.com <today>")
+
+
+class TestOfflineMixedLanguages(unittest.TestCase):
+    def translate(self, texts, notices):
+        blocks = [image_translation.Block([(t, (0, i * 20, 90, 18))])
+                  for i, t in enumerate(texts)]
+        with mock.patch.object(offline_translation, "installed", lambda *_: True), \
+                mock.patch.object(offline_translation, "translate",
+                                  lambda text, _: "ES " + text):
+            image_translation.translate_blocks(blocks, "es", offline=True,
+                                               notices=notices)
+        return [block.translation for block in blocks]
+
+    def test_other_alphabets_are_left_and_reported(self):
+        notices = []
+        translated = self.translate(["Open the settings", "Прошивка модуля"], notices)
+        self.assertEqual(translated, ["ES Open the settings", ""])
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Sin traducir 1 párrafo", notices[0])
+
+    def test_only_other_alphabets_is_still_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "hace falta conexión"):
+            self.translate(["Прошивка модуля"], [])
+
+
+class TestCyrillic(unittest.TestCase):
+    def test_lines_the_main_reader_lost_come_from_the_slavic_one(self):
+        rows = [("En diferentes", (0, 0, 90, 18), 0.99, []),
+                ("LU .", (0, 30, 200, 18), 0.84, [])]
+        others = [("En diferentes", (0, 0, 90, 18), 0.97, []),
+                  ("FLUХ и совместимых модулей.", (0, 30, 200, 18), 0.94, []),
+                  ("Прошивка ESР32", (0, 60, 200, 18), 0.99, [])]
+        self.assertEqual(
+            [row[0] for row in ocr_engine._prefer_cyrillic(rows, others)],
+            ["En diferentes", "FLUX и совместимых модулей.", "Прошивка ESP32"])
 
 
 class TestPrivacy(unittest.TestCase):
