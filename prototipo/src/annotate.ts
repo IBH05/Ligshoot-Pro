@@ -1,7 +1,7 @@
 /** Anotar sobre la selección, sin abrir el editor. Las posiciones son físicas, de escritorio. */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { advancedOn, askEngine } from "./editor/engine";
+import { advancedRequest, askEngine, type Halfway } from "./editor/engine";
 import { bounds, empty, hides, moved, type Item, type Kind } from "./editor/model";
 import { serialize } from "./editor/persist";
 import { render } from "./editor/render";
@@ -57,10 +57,10 @@ export async function readRegion(rect: Rect, items: Item[], offline: boolean) {
 }
 
 /** La región con su texto traducido al español dibujado encima. */
-export async function translateRegion(rect: Rect, items: Item[], offline: boolean) {
+export async function translateRegion(rect: Rect, items: Item[], offline: boolean, onProgress: (partial: Halfway) => void) {
   const image = await regionImage(rect);
   const covered = annotated(image, rect, items.filter(hides));
-  const found = await askEngine({ cmd: "translate", target: "es", offline, advanced: advancedOn() }, [image, covered]);
+  const found = await askEngine({ cmd: "translate", target: "es", offline, advanced: advancedRequest() }, [image, covered], onProgress);
   return { text: plain(found.lines), image: found.image!, notice: found.notice };
 }
 

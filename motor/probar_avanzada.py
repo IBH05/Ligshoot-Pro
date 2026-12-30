@@ -54,21 +54,29 @@ def main():
     def start():
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment)
 
+    partials = []
+
     def ask(request, payload=b""):
         motor.stdin.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n" + payload)
         motor.stdin.flush()
-        response = json.loads(motor.stdout.readline())
-        motor.stdout.read(response["bytes"])
-        return response
+        partials.clear()
+        while True:
+            response = json.loads(motor.stdout.readline())
+            motor.stdout.read(response["bytes"])
+            if not response.get("partial"):
+                return response
+            partials.append((time.monotonic(), response["done"], response["total"]))
 
     image = picture()
     height, width = image.shape[:2]
 
-    def translate(label, target="es"):
+    def translate(label, target="es", advanced="always"):
         begun = time.monotonic()
         answer = ask({"cmd": "translate", "width": width, "height": height, "target": target,
-                      "offline": True, "advanced": True}, image.tobytes() * 2)
+                      "offline": True, "advanced": advanced, "progress": True}, image.tobytes() * 2)
         print(f"dato  {label}: {time.monotonic() - begun:.1f} s · aviso: {answer.get('notice')!r}")
+        print("dato  avances:", ", ".join(f"{done} de {total} a los {at - begun:.1f} s"
+                                          for at, done, total in partials) or "ninguno")
         check(answer["ok"], f"{label}: {answer.get('error', 'responde')}")
         return " ".join(line["text"] for line in answer["lines"])
 
@@ -85,6 +93,8 @@ def main():
     # Sin OPUS-MT descargado ni internet, solo puede haberla hecho el modelo.
     check(all(word in text.lower() for word in ("jardín", "paciente", "datos")), "traduce sin internet")
     translate("otro idioma, con el modelo ya abierto", "fr")
+    check(partials, "va enseñando los párrafos")
+    translate("automático", "it", "auto")
     check(servers() == 1, "un solo servidor abierto")
 
     motor.kill()            # como hace la app al cerrarlo por inactividad

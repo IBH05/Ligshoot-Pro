@@ -17,6 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "motor")]
 
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 import motor  # noqa: E402
@@ -186,7 +188,7 @@ class MotorTest(unittest.TestCase):
         return [b.translation for b in blocks], notices, other
 
     def test_what_it_cannot_do_goes_to_the_usual_translator(self):
-        done, notices, _ = self.translate(["good one", "bad one"], lambda texts, _: ["bien", None])
+        done, notices, _ = self.translate(["good one", "bad one"], lambda texts, _, advance=None: ["bien", None])
         self.assertEqual(done, ["bien", "U bad one"])
         self.assertIn("1 párrafo con el traductor de siempre", notices)
 
@@ -196,16 +198,82 @@ class MotorTest(unittest.TestCase):
         self.assertIn("no hay memoria", notices[0])
 
     def test_when_it_works_nothing_goes_out(self):
-        _, notices, usual = self.translate(["good one"], lambda texts, _: ["bien"])
+        _, notices, usual = self.translate(["good one"], lambda texts, _, advance=None: ["bien"])
         usual.assert_not_called()
         self.assertEqual(notices, [])
 
     def test_offline_keeps_what_was_translated(self):
         done, notices, _ = self.translate(
-            ["good one", "bad one"], lambda texts, _: ["bien", None],
+            ["good one", "bad one"], lambda texts, _, advance=None: ["bien", None],
             usual=RuntimeError("falta el modelo"), offline=True)
         self.assertEqual(done, ["bien", ""])
         self.assertIn("falta el modelo", notices[0])
+
+    def test_each_translation_is_told_as_it_arrives(self):
+        advanced._cache.clear()
+        told = []
+        with mock.patch.object(advanced, "_running", return_value=FakeServer()):
+            found = advanced.translate(["Save", "one thing", "cae now", "one thing"],
+                                       advance=lambda i, result: told.append((i, result)))
+        self.assertEqual(sorted(told, key=lambda t: t[0]), list(enumerate(found)))
+        self.assertEqual(told[0], (0, "Guardar"))
+
+    def auto(self, seconds, texts, offline=False, quick=True, usual=None):
+        blocks = [image_translation.Block([(t, (0, i * 20, 90, 18))]) for i, t in enumerate(texts)]
+        notices = []
+        with mock.patch.object(advanced, "estimate", return_value=seconds), \
+                mock.patch.object(advanced, "translate", side_effect=lambda t, *_, **__: ["A"] * len(t)), \
+                mock.patch.object(motor.offline_translation, "installed", return_value=quick), \
+                mock.patch.object(image_translation.translator, "translate", side_effect=usual or (
+                    lambda text, _target, offline: "\n".join(
+                        "local" if offline else "en línea" for _ in text.split("\n")))):
+            motor._translate(blocks, "es", offline, {}, notices, "auto")
+        return {b.translation for b in blocks}, notices
+
+    def test_automatic_uses_something_quicker_only_for_long_captures(self):
+        english, french = ["The order is on the way"] * 3, ["Vous n'avez pas les droits pour ce dossier"]
+        self.assertEqual(self.auto(5, english), ({"A"}, []))
+        self.assertEqual(self.auto(40, english), ({"local"}, ["Mucho texto: se usó la rápida"]))
+        # La rápida no sabe francés, y con ruso inventaría.
+        self.assertEqual(self.auto(40, french)[0], {"en línea"})
+        self.assertEqual(self.auto(40, ["Не удалось подключиться"])[0], {"en línea"})
+        self.assertEqual(self.auto(40, english, quick=False)[0], {"en línea"})
+        self.assertEqual(self.auto(40, french, offline=True), ({"A"}, []))
+
+    def test_automatic_goes_on_with_the_model_if_there_is_no_connection(self):
+        self.assertEqual(self.auto(40, ["Vous n'avez pas les droits pour ce dossier"],
+                                   usual=RuntimeError("sin conexión")), ({"A"}, []))
+
+    def test_the_estimate_follows_what_was_measured_here(self):
+        advanced._cache.clear()
+        with mock.patch.object(advanced, "tuned", return_value={"seconds": 2.0}):
+            self.assertAlmostEqual(advanced.estimate(advanced._SAMPLE, "es"), 2.0)
+            self.assertAlmostEqual(advanced.estimate(advanced._SAMPLE * 3, "es"), 2.0)
+            self.assertEqual(advanced.estimate(["Save"], "es"), 0)
+
+    def test_progress_sends_only_what_changed(self):
+        base = np.full((200, 400, 3), 255, np.uint8)
+        blocks = []
+        for i in range(3):
+            cv2.putText(base, "Hello garden", (20, 40 + 60 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
+            blocks.append(image_translation.Block([("Hello garden", (18, 20 + 60 * i, 190, 26))]))
+            blocks[-1].translation = "Hola jardín"
+        sent = []
+        progress = motor.Progress(base, lambda message, data: sent.append((message, data)))
+        progress(blocks[:1], 1, 3)
+        progress(blocks[:2], 2, 3)      # demasiado pronto
+        self.assertEqual(len(sent), 1)
+        progress.last = 0
+        progress(blocks[:2], 2, 3)
+        progress.last = 0
+        progress(blocks, 3, 3)          # detrás va el resultado entero
+        self.assertEqual([(m["done"], m["total"]) for m, _ in sent], [(1, 3), (2, 3)])
+        shown = base.copy()
+        for message, data in sent:
+            x, y, w, h = (message[k] for k in ("x", "y", "width", "height"))
+            self.assertLess(h, 60)
+            shown[y:y + h, x:x + w] = np.frombuffer(data, np.uint8).reshape(h, w, 4)[:, :, 2::-1]
+        self.assertTrue((shown == motor.translate_render.render(base, blocks[:2])).all())
 
     def test_download_reports_and_prepares(self):
         with mock.patch.object(advanced, "supported", return_value=True), \

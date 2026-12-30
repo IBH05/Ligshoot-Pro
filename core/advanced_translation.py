@@ -25,7 +25,7 @@ import time
 import urllib.request
 import zipfile
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from core.settings import data_dir
@@ -509,8 +509,11 @@ def _credible(source, result):
     return bool(result) and len(result) <= 40 + 3 * (len(source) + 4 * dense)
 
 
-def _ask_all(server, texts, target, deadline):
-    """Las traducciones, varias a la vez; None donde no se pudo."""
+def _ask_all(server, texts, target, deadline, advance=None):
+    """Las traducciones, varias a la vez; None donde no se pudo.
+
+    `advance(i, traducción)` se llama en este hilo según van llegando.
+    """
     def one(text):
         parts = []
         for piece in _pieces(text):
@@ -529,13 +532,18 @@ def _ask_all(server, texts, target, deadline):
         return " ".join(parts)
 
     with ThreadPoolExecutor(SLOTS) as pool:
-        return list(pool.map(one, texts))
+        jobs = {pool.submit(one, text): i for i, text in enumerate(texts)}
+        results = [None] * len(texts)
+        for job in as_completed(jobs):
+            i = jobs[job]
+            results[i] = job.result()
+            if advance:
+                advance(i, results[i])
+        return results
 
 
-def translate(texts, target="es", budget=BUDGET):
-    """Una traducción por texto; None donde no se pudo. RuntimeError si no arranca."""
-    if target not in LANGUAGES:
-        raise RuntimeError("ese idioma no está disponible")
+def _known(texts, target):
+    """Lo que no necesita al modelo: ya traducido, etiquetas y lo recordado."""
     found = {}
     for text in dict.fromkeys(texts):
         if language_of(text) == target:
@@ -545,11 +553,42 @@ def translate(texts, target="es", budget=BUDGET):
         elif (target, text) in _cache:
             _cache.move_to_end((target, text))
             found[text] = _cache[target, text]
+    return found
+
+
+def estimate(texts, target):
+    """Segundos que tardaría en este equipo, según lo que se midió al instalar."""
+    known = _known(texts, target)
+    # Un carácter chino o japonés da tanto trabajo como unas tres letras.
+    letters = sum(len(text) + 2 * sum(c >= "\u3000" for c in text)
+                  for text in dict.fromkeys(texts) if text not in known)
+    saved = tuned()
+    seconds = saved["seconds"] if saved else len(_SAMPLE)
+    return seconds * letters / sum(map(len, _SAMPLE))
+
+
+def translate(texts, target="es", budget=BUDGET, advance=None):
+    """Una traducción por texto; None donde no se pudo. RuntimeError si no arranca.
+
+    `advance(i, traducción)` avisa de cada una en cuanto está.
+    """
+    if target not in LANGUAGES:
+        raise RuntimeError("ese idioma no está disponible")
+
+    def tell(text, result):
+        for i, other in enumerate(texts):
+            if advance and other == text:
+                advance(i, result)
+
+    found = _known(texts, target)
+    for text, result in found.items():
+        tell(text, result)
     pending = [text for text in dict.fromkeys(texts) if text not in found]
     if pending:
         deadline = time.monotonic() + budget
         with _lock:
-            results = _ask_all(_running(), pending, target, deadline)
+            results = _ask_all(_running(), pending, target, deadline,
+                               lambda i, result: tell(pending[i], result))
         for text, result in zip(pending, results):
             found[text] = result
             if result:

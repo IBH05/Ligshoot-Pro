@@ -10,7 +10,7 @@ import {
 import { render } from "./render";
 import { loadStyle, saveStyle } from "./style";
 import { load, store, type Translation, type Work, type Block, seal } from "./persist";
-import { advancedOn, askEngine } from "./engine";
+import { advancedRequest, askEngine, type Halfway } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
 import "./editor.css";
@@ -84,6 +84,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [layer, setLayer] = useState<{ key: string; lines: Line[] } | null>(null);
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
+  const [partial, setPartial] = useState<Halfway | null>(null);
   const [target, setTarget] = useState("es");
   const [offline, setOffline] = useState(() => localStorage.getItem("offline") === "1");
   const [panel, setPanel] = useState(false);
@@ -238,7 +239,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
 
   // -- texto ----------------------------------------------------------
   const translation = history.doc.translation === null ? null : translations[history.doc.translation];
-  const shownBase = translation?.image ?? base;
+  const shownBase = partial?.image ?? translation?.image ?? base;
   const censors = censorKey(history.doc.items);
   const layerKey = `${history.doc.translation}:${censors}`;
   const lines: Line[] = layer?.key === layerKey ? layer.lines : [];
@@ -295,7 +296,11 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     }
     setBusy("Traduciendo…");
     try {
-      const found = await askEngine({ cmd: "translate", target, offline, advanced: advancedOn() }, [base, readable(base)]);
+      const found = await askEngine({ cmd: "translate", target, offline, advanced: advancedRequest() },
+        [base, readable(base)], (next) => {
+          setPartial(next);
+          setBusy(`Traduciendo… ${next.done} de ${next.total}`);
+        });
       setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
       show(translations.length);
       setTool("text-select");
@@ -303,6 +308,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
     } catch (error) {
       setNotice(String(error));
     } finally {
+      setPartial(null);
       setBusy("");
     }
   }

@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -18,12 +19,14 @@ from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
 from core import (advanced_translation, azure, image_translation, ocr_engine,  # noqa: E402
-                  offline_translation, privacy)
+                  offline_translation, privacy, translator)
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
 log = logging.getLogger("motor")
 MAX_BYTES = 512 * 1024 * 1024
+AUTO_SECONDS = 12       # más que esto, en automático se usa algo más rápido
+SMALL = 1_000_000       # píxeles: una captura así no suele llevar mucho texto
 # La descarga va en su propio hilo: el canal sigue atendiendo y se consulta aparte.
 _download = {"target": None, "percent": 0, "error": ""}
 
@@ -98,7 +101,45 @@ def _read(image, cloud, notices):
     return ocr_engine.recognize(image)
 
 
-def _advanced(texts, target, offline, notices):
+class Progress:
+    """Manda a la app lo ya traducido: solo el trozo de imagen que cambia."""
+
+    EVERY = 1.0             # segundos entre envíos: dibujar también cuesta
+
+    def __init__(self, base, send):
+        self.base, self.send = base, send
+        self.shown, self.last = base, 0.0
+
+    def __call__(self, blocks, done, total):
+        # El último no hace falta: justo después va el resultado entero.
+        if done >= total or not blocks or time.monotonic() - self.last < self.EVERY:
+            return
+        image = translate_render.render(self.base, blocks)
+        ys, xs = np.nonzero((image != self.shown).any(axis=2))
+        if not ys.size:
+            return
+        x, y, right, bottom = map(int, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+        self.send({"partial": True, "ok": True, "done": done, "total": total, "x": x, "y": y,
+                   "width": right - x, "height": bottom - y}, _rgba(image[y:bottom, x:right]))
+        self.shown, self.last = image, time.monotonic()
+
+
+def _quicker(texts, target, offline):
+    """Modo automático: qué usar si la avanzada tardaría demasiado, o None.
+
+    Devuelve (sin internet, aviso) para el traductor de siempre.
+    """
+    if advanced_translation.estimate(texts, target) <= AUTO_SECONDS:
+        return None
+    # Mejor la rápida de este equipo, si sabe estos idiomas; si no, la de línea.
+    if (target in offline_translation.MODELS and offline_translation.installed(target)
+            and all(advanced_translation.language_of(text) in ("es", "en", "")
+                    and not translator.foreign(text) for text in texts)):
+        return True, "Mucho texto: se usó la rápida"
+    return None if offline else (False, "Mucho texto: se usó la traducción en línea")
+
+
+def _advanced(texts, target, offline, notices, advance=None):
     """Con Hy-MT3; lo que no pueda, con el traductor de siempre."""
     results = [None] * len(texts)
     # De español a inglés, OPUS-MT acierta más y es inmediato.
@@ -106,9 +147,13 @@ def _advanced(texts, target, offline, notices):
     for i, text in enumerate(texts):
         if quick and advanced_translation.language_of(text) == "es":
             results[i] = offline_translation.translate(text, "en")
+            if advance:
+                advance(i, results[i])
     rest = [i for i, result in enumerate(results) if result is None]
     if rest:
-        for i, result in zip(rest, advanced_translation.translate([texts[i] for i in rest], target)):
+        for i, result in zip(rest, advanced_translation.translate(
+                [texts[i] for i in rest], target,
+                advance=advance and (lambda i, result: result and advance(rest[i], result)))):
             results[i] = result
     lost = [i for i, result in enumerate(results) if result is None]
     if lost:
@@ -126,28 +171,44 @@ def _advanced(texts, target, offline, notices):
     return results
 
 
-def _translate(blocks, target, offline, cloud, notices, advanced=False):
+def _translate(blocks, target, offline, cloud, notices, advanced=False, progress=None):
     if cloud.get("translate"):
         try:
             return image_translation.translate_blocks(
                 blocks, target, offline,
-                lambda texts: azure.translate(texts, target, cloud["translate"]))
+                lambda texts, _: azure.translate(texts, target, cloud["translate"]))
         except azure.AzureError as exc:
             log.warning("Traducción con Azure: %s", exc)
             notices.append(f"Azure no tradujo ({exc}); se tradujo sin él")
+    if advanced == "auto":
+        texts = [b.text for b in blocks if image_translation.translatable(b.text)]
+        if quicker := _quicker(texts, target, offline):
+            local, note = quicker
+            try:
+                changed = image_translation.translate_blocks(
+                    blocks, target, local, notices=notices, progress=progress)
+                notices.append(note)
+                return changed
+            except RuntimeError as exc:     # p. ej. no hay conexión
+                log.info("Automático, sigue con la avanzada: %s", exc)
     if advanced:
         try:
             return image_translation.translate_blocks(
                 blocks, target, offline,
-                lambda texts: _advanced(texts, target, offline, notices))
+                lambda texts, advance: _advanced(texts, target, offline, notices, advance),
+                progress=progress)
         except (RuntimeError, OSError) as exc:
             log.warning("Traducción avanzada: %s", exc)
             notices.append(f"No se usó la traducción avanzada: {exc}")
-    return image_translation.translate_blocks(blocks, target, offline, notices=notices)
+    return image_translation.translate_blocks(
+        blocks, target, offline, notices=notices, progress=progress)
 
 
-def handle(request, payload):
-    """Devuelve (respuesta, bytes). La primera imagen es la que se puede leer."""
+def handle(request, payload, send=None):
+    """Devuelve (respuesta, bytes). La primera imagen es la que se puede leer.
+
+    Con `send(mensaje, bytes)` se van mandando los avances de una traducción.
+    """
     command = request.get("cmd")
     if command == "ping":
         return {}, b""
@@ -193,14 +254,17 @@ def handle(request, payload):
     if command == "translate":
         # `visible` lleva las censuras puestas: lo tapado ni se lee ni se envía.
         base, visible = _images(payload, width, height, 2)
-        advanced = bool(request.get("advanced")) and advanced_translation.installed()
-        if advanced and not cloud.get("translate"):
+        advanced = advanced_translation.installed() and request.get("advanced")
+        # En automático, una captura grande puede acabar sin usarla: no se abre aún.
+        likely = advanced == "auto" and width * height <= SMALL or advanced and advanced != "auto"
+        if likely and not cloud.get("translate"):
             threading.Thread(target=advanced_translation.warm, daemon=True).start()
         found = _read(visible, cloud, notices)
         blocks = image_translation.group_blocks(found["segments"])
         if not blocks:
             raise RuntimeError("No se detectó texto")
-        changed = _translate(blocks, request.get("target", "es"), offline, cloud, notices, advanced)
+        changed = _translate(blocks, request.get("target", "es"), offline, cloud, notices,
+                             advanced, Progress(base, send) if send and request.get("progress") else None)
         if not changed:
             raise RuntimeError(" · ".join(notices) or "No hay nada que traducir a ese idioma")
         placed = ([], [])
@@ -224,6 +288,12 @@ def handle(request, payload):
 
 def serve(source, sink):
     """Atiende peticiones hasta que se cierre la entrada."""
+    def send(response, data):
+        response["bytes"] = len(data)
+        sink.write(json.dumps(response).encode() + b"\n")
+        sink.write(data)
+        sink.flush()
+
     while line := source.readline():
         payload = b""
         try:
@@ -234,15 +304,12 @@ def serve(source, sink):
             payload = source.read(size)
             if len(payload) != size:
                 return
-            response, data = handle(request, payload)
+            response, data = handle(request, payload, send)
             response["ok"] = True
         except Exception as exc:  # noqa: BLE001 - se muestra al usuario
             log.exception("Falló una petición")
             response, data = {"ok": False, "error": str(exc)}, b""
-        response["bytes"] = len(data)
-        sink.write(json.dumps(response).encode() + b"\n")
-        sink.write(data)
-        sink.flush()
+        send(response, data)
 
 
 def main():

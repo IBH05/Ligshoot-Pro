@@ -1053,6 +1053,7 @@ async fn settings_pick_folder(app: AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 async fn text_engine(
     app: AppHandle,
+    webview: tauri::Webview,
     request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
     let json = request
@@ -1062,6 +1063,13 @@ async fn text_engine(
         .ok_or("Falta la petición")?;
     let mut json: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     cloud::attach(&app, &mut json);
+    // Con el cuerpo binario, el canal de los avances viaja en una cabecera.
+    let progress: Option<tauri::ipc::Channel<tauri::ipc::Response>> = request
+        .headers()
+        .get("progress")
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .map(|id: tauri::ipc::JavaScriptChannelId| id.channel_on(webview));
+    json["progress"] = progress.is_some().into();
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
         return Err("La imagen no llegó como datos binarios".into());
     };
@@ -1070,7 +1078,11 @@ async fn text_engine(
     tauri::async_runtime::spawn_blocking(move || {
         let answer = app
             .state::<engine::Shared>()
-            .ask(json, &data)
+            .ask(json, &data, &|message| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send(tauri::ipc::Response::new(engine::pack(&message)));
+                }
+            })
             .inspect_err(|error| log::write(&format!("motor ({order}): {error}")))?;
         if answer.json["ok"] != true {
             let error = answer.json["error"]

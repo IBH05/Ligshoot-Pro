@@ -95,7 +95,7 @@ def _around_literals(text, target, offline):
     return " ".join(part for pair in zip(pieces, literals) for part in pair if part)
 
 
-def translate_texts(texts, target, offline, notices):
+def translate_texts(texts, target, offline, notices, advance=None):
     """Traduce juntos solo los textos que parecen del mismo idioma.
 
     El servicio detecta un idioma por petición: con ruso e inglés mezclados
@@ -103,12 +103,16 @@ def translate_texts(texts, target, offline, notices):
     traducir (sin internet) se deja como está y se dice en `notices`.
     """
     groups = {}
+    # En este equipo se va por tandas, para enseñar lo que ya esté.
+    size = 8 if offline and advance else max(1, len(texts))
     for i, text in enumerate(texts):
         key = (translator.foreign(text), offline_translation.language_of(text))
         groups.setdefault(key, []).append(i)
     results = list(texts)
     done, skipped, problem = 0, 0, None
-    for (foreign, _language), indexes in groups.items():
+    batches = [(foreign, indexes[i:i + size]) for (foreign, _), indexes in groups.items()
+               for i in range(0, len(indexes), size)]
+    for foreign, indexes in batches:
         batch = [texts[i] for i in indexes]
         try:
             found = translator.translate("\n".join(batch), target, offline).split("\n")
@@ -122,6 +126,8 @@ def translate_texts(texts, target, offline, notices):
         done += 1
         for i, result in zip(indexes, found):
             results[i] = result
+            if advance:
+                advance(i, result)
     if problem:
         if not done:
             raise problem
@@ -131,25 +137,48 @@ def translate_texts(texts, target, offline, notices):
     return results
 
 
-def translate_blocks(blocks, target, offline=False, provider=None, notices=None):
+def _changes(block, result):
+    """Apunta la traducción; False si dice lo mismo que el original."""
+    result = result.strip()
+    if not result or result.casefold() == block.text.strip().casefold():
+        return False
+    block.translation = result
+    return True
+
+
+def translate_blocks(blocks, target, offline=False, provider=None, notices=None,
+                     progress=None):
     """Rellena `translation` y devuelve solo los bloques que cambian.
 
-    `provider` (lista de textos -> lista) sustituye al traductor de siempre.
+    `provider(textos, avisar) -> lista` sustituye al traductor de siempre.
+    `progress(bloques listos, hechos, total)` se llama según van llegando.
     En `notices` se apunta lo que haya quedado sin traducir.
     """
     wanted = [b for b in blocks if translatable(b.text)]
     if not wanted:
         return []
     texts = [b.text for b in wanted]
-    results = (provider(texts) if provider
-               else translate_texts(texts, target, offline, notices))
+    seen, ready = set(), []
+
+    def advance(index, result):
+        if index in seen:
+            return
+        seen.add(index)
+        block = wanted[index]
+        if result and _changes(block, _restore_damaged(
+                block.text, keep_literals(block.text, result))):
+            ready.append(block)
+        progress(ready, len(seen), len(wanted))
+
+    advance = advance if progress else None
+    results = (provider(texts, advance) if provider
+               else translate_texts(texts, target, offline, notices, advance))
     changed = []
     for block, result in zip(wanted, results):
         result = _restore_damaged(block.text, keep_literals(block.text, result))
         if not provider and any(x not in result for x in _LITERAL.findall(block.text)):
             result = _around_literals(block.text, target, offline)
-        if result.strip() and result.strip().casefold() != block.text.strip().casefold():
-            block.translation = result.strip()
+        if _changes(block, result):
             changed.append(block)
     return changed
 

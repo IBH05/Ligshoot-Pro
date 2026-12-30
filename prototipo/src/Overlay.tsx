@@ -43,6 +43,8 @@ export function Overlay({ index }: { index: number }) {
   const [problem, setProblem] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState("");
+  // La traducción a medias, mientras llegan los párrafos.
+  const [partial, setPartial] = useState<HTMLCanvasElement | null>(null);
   // Cada petición lleva su número: si la región cambia, la respuesta se descarta.
   const turn = useRef(0);
   // Lo que las teclas necesitan saber, siempre al día.
@@ -58,6 +60,7 @@ export function Overlay({ index }: { index: number }) {
   function forget() {
     turn.current++;
     setResult(null);
+    setPartial(null);
     setBusy("");
   }
 
@@ -87,13 +90,20 @@ export function Overlay({ index }: { index: number }) {
         await navigator.clipboard.writeText(found.text);
         setResult({ text: found.text, notice: found.notice || "Texto copiado" });
       } else {
-        const found = await translateRegion(rect, items, offline);
+        const found = await translateRegion(rect, items, offline, ({ image, done, total }) => {
+          if (mine !== turn.current) return;
+          setPartial(image);
+          setBusy(`Traduciendo al español… ${done} de ${total}`);
+        });
         if (mine === turn.current) setResult(found);
       }
     } catch (error) {
       if (mine === turn.current) setProblem(String(error));
     } finally {
-      if (mine === turn.current) setBusy("");
+      if (mine === turn.current) {
+        setBusy("");
+        setPartial(null);
+      }
     }
   }
 
@@ -270,7 +280,7 @@ export function Overlay({ index }: { index: number }) {
     height: Math.min(monitor.height, region.y + region.height - monitor.y) - Math.max(0, region.y - monitor.y),
   };
   const all = drawing ? [...items, drawing] : items;
-  const translated = result?.image;
+  const translated = result?.image ?? partial;
   const paintable = !!part && part.width > 0 && part.height > 0 && (all.length > 0 || !!translated);
 
   // Si la región se mueve o cambia de tamaño, lo leído ya no le corresponde.

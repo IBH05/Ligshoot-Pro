@@ -104,12 +104,31 @@ impl Engine {
     }
 
     /// Un error aquí deja el canal inservible: hay que descartar el motor.
-    pub fn ask(&mut self, json: Value, data: &[u8]) -> Result<Message, String> {
+    /// Los avances (`partial`) pasan por `advance` hasta que llega la respuesta.
+    pub fn ask(
+        &mut self,
+        json: Value,
+        data: &[u8],
+        advance: &dyn Fn(Message),
+    ) -> Result<Message, String> {
         write_message(&mut self.input, json, data)
             .map_err(|e| format!("El motor de texto se cerró: {e}"))?;
-        self.answers
+        last_answer(&self.answers, advance)
+    }
+}
+
+fn last_answer(
+    answers: &Receiver<Result<Message, String>>,
+    advance: &dyn Fn(Message),
+) -> Result<Message, String> {
+    loop {
+        let message = answers
             .recv_timeout(TIMEOUT)
-            .map_err(|_| "El motor de texto no responde".to_owned())?
+            .map_err(|_| "El motor de texto no responde".to_owned())??;
+        if message.json["partial"] != true {
+            return Ok(message);
+        }
+        advance(message);
     }
 }
 
@@ -126,14 +145,19 @@ pub struct Shared(Mutex<Option<(Engine, Instant)>>);
 
 impl Shared {
     /// Lo arranca si hace falta. Las peticiones van de una en una.
-    pub fn ask(&self, json: Value, data: &[u8]) -> Result<Message, String> {
+    pub fn ask(
+        &self,
+        json: Value,
+        data: &[u8],
+        advance: &dyn Fn(Message),
+    ) -> Result<Message, String> {
         let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let mut engine = match slot.take() {
             Some((engine, _)) => engine,
             None => Engine::start()?,
         };
         // Si falla no se guarda: la próxima petición abre uno nuevo.
-        let answer = engine.ask(json, data)?;
+        let answer = engine.ask(json, data, advance)?;
         *slot = Some((engine, Instant::now()));
         Ok(answer)
     }
@@ -150,7 +174,7 @@ impl Shared {
         let Some((mut engine, _)) = slot.take() else {
             return;
         };
-        match engine.ask(serde_json::json!({"cmd": "status"}), &[]) {
+        match engine.ask(serde_json::json!({"cmd": "status"}), &[], &|_| ()) {
             Ok(answer) if answer.json["target"].is_string() => {
                 *slot = Some((engine, Instant::now()));
             }
@@ -196,6 +220,24 @@ mod tests {
             "ping"
         );
         assert!(read_message(&mut source).unwrap().is_none());
+    }
+
+    #[test]
+    fn progress_arrives_before_the_answer() {
+        let (sender, answers) = mpsc::channel();
+        for json in [
+            json!({"partial": true, "done": 1}),
+            json!({"partial": true, "done": 2}),
+            json!({"ok": true}),
+        ] {
+            sender.send(Ok(Message { json, data: vec![] })).unwrap();
+        }
+        let seen = std::cell::RefCell::new(Vec::new());
+        let answer = last_answer(&answers, &|m| {
+            seen.borrow_mut().push(m.json["done"].clone())
+        });
+        assert_eq!(answer.unwrap().json["ok"], true);
+        assert_eq!(*seen.borrow(), [json!(1), json!(2)]);
     }
 
     #[test]

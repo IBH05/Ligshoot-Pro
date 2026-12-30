@@ -175,7 +175,10 @@ Hy-MT3 1.8B, un modelo que traduce con más naturalidad y sin límites. Todo ocu
 equipo, tengas internet o no; el texto no sale. El orden al traducir es:
 
 1. Azure, si lo configuraste y no marcaste «siempre sin internet».
-2. La avanzada, si está descargada y encendida.
+2. La avanzada, si está descargada y encendida. En **Automático** (lo normal) calcula, con la
+   velocidad medida en tu equipo, si tardaría más de unos 12 s; entonces usa la rápida si la
+   tienes y sabe el idioma, y si no Google en línea (salvo con «siempre sin internet»). Con
+   **Siempre** no sale nada más que lo que la avanzada no pueda.
 3. La de siempre: Google en línea, o la rápida sin internet. También hace lo que la
    avanzada no pueda, y se avisa.
 
@@ -185,6 +188,8 @@ De español a inglés usa la rápida si la tienes: acierta más y es inmediata.
 |---|---|---|---|
 | 8 GB o más | normal (Q4) | 1,4 GB | 1,6 GB |
 | menos de 8 GB | ligero (Q3), algo menos preciso | 1 GB | 1,25 GB |
+
+Mientras traduce, cada párrafo aparece sobre la imagen en cuanto está.
 
 Al terminar la descarga prueba la tarjeta gráfica y el procesador, y se queda con lo más
 rápido. Traduce varios párrafos a la vez, con prioridad baja para no frenar lo demás, y se

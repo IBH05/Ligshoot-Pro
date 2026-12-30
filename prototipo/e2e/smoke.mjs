@@ -280,6 +280,33 @@ try {
     await main.keyboard.press("Control+c");
     const local = await until("la traducción local", async () => system("clipboardtext"), 5000);
     check(/jard[ií]n|tiempo|hoy/i.test(local), `traduce sin internet: ${local.replace(/\s+/g, " ")}`);
+    // Con muchos párrafos, los primeros llegan antes que el resultado.
+    const parts = await main.evaluate(async () => {
+      const page = document.createElement("canvas");
+      [page.width, page.height] = [900, 1500];
+      const context = page.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 900, 1500);
+      context.fillStyle = "#000";
+      context.font = "22px Arial";
+      const things = ["garden", "kitchen", "window", "station", "library", "market"];
+      for (let i = 0; i < 24; i++) context.fillText(`The ${things[i % 6]} number ${i + 1} is closed today`, 40, 50 + i * 60);
+      const one = context.getImageData(0, 0, 900, 1500).data;
+      const both = new Uint8Array(one.length * 2);
+      both.set(one);
+      both.set(one, one.length);
+      const tauri = window.__TAURI_INTERNALS__;
+      const read = (buffer) => JSON.parse(new TextDecoder().decode(
+        new Uint8Array(buffer, 4, new DataView(buffer).getUint32(0, true))));
+      const seen = [];
+      const id = tauri.transformCallback(({ message }) => message && seen.push(read(message)));
+      const answer = read(await tauri.invoke("text_engine", both, { headers: {
+        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, width: 900, height: 1500 }),
+        progress: `__CHANNEL__:${id}`,
+      } }));
+      return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
+    });
+    check(parts.seen.length > 0 && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
   }

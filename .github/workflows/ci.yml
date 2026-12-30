@@ -89,7 +89,7 @@ jobs:
           Copy-Item target/release/isla.exe ../prototipo/src-tauri/target/release/
       # Abre la app en el escritorio del runner y la maneja de verdad.
       - run: node e2e/smoke.mjs
-        timeout-minutes: 5
+        timeout-minutes: 7
       # El ejecutable que se descarga se compila sin ese puerto.
       - run: npm run tauri build -- --no-bundle
         if: always()

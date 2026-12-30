@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { advancedOn, askEngine, setAdvanced, type Models } from "./engine";
+import { advancedMode, askEngine, setAdvancedMode, type AdvancedMode, type Models } from "./engine";
 
 /** Qué modelos hay y cómo va la descarga. Consultarlo arranca el motor. */
 export function useModels() {
@@ -21,7 +21,7 @@ export function useModels() {
 
 /** La traducción avanzada: descargarla, encenderla y quitarla. */
 export function Advanced({ models, ask }: { models: Models; ask: (request: Record<string, unknown>) => void }) {
-  const [on, setOn] = useState(advancedOn);
+  const [mode, setMode] = useState(advancedMode);
   const [removing, setRemoving] = useState(false);
   const { advanced, target, percent } = models;
   if (!advanced.supported) return <p>La traducción avanzada necesita Windows de 64 bits.</p>;
@@ -47,12 +47,25 @@ export function Advanced({ models, ask }: { models: Models; ask: (request: Recor
       </div>
       {advanced.installed && target !== "advanced" && (
         <label>
-          <input
-            type="checkbox" checked={on}
-            onChange={(e) => (setAdvanced(e.target.checked), setOn(e.target.checked))}
-          />
-          Usarla con y sin internet
+          Usarla
+          <select
+            aria-label="Cuándo usar la traducción avanzada" value={mode}
+            onChange={(e) => {
+              setAdvancedMode(e.target.value as AdvancedMode);
+              setMode(e.target.value as AdvancedMode);
+            }}
+          >
+            <option value="auto">Automático: salvo si hay mucho texto</option>
+            <option value="always">Siempre, aunque tarde</option>
+            <option value="off">Nunca</option>
+          </select>
         </label>
+      )}
+      {advanced.installed && mode === "auto" && (
+        <small>
+          Si va a tardar más de unos 12 s, usa la rápida de este equipo; si no está descargada o no sabe el
+          idioma, la de Google en línea, salvo que elijas traducir siempre sin internet.
+        </small>
       )}
       <small>
         Más natural, entiende un centenar de idiomas y no tiene límites. Todo en tu equipo: usa unos{" "}
