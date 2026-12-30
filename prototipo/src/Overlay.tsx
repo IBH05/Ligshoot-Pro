@@ -30,6 +30,9 @@ export function Overlay({ index }: { index: number }) {
   const pressed = useRef(false);
   const pending = useRef(false);
   const queued = useRef(false);
+  const panning = useRef(false);
+  const grabbed = useRef<Point>([0, 0]);
+  const wheel = useRef({ sum: 0, at: 0 });
   const layer = useRef<HTMLCanvasElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -159,6 +162,9 @@ export function Overlay({ index }: { index: number }) {
         event.preventDefault();
         if (pending.current) done(true, false);
       } else if (!event.ctrlKey && !event.altKey) {
+        if (letter === "0") void invoke("zoom", { steps: null });
+        if (letter === "+") void invoke("zoom", { steps: 1 });
+        if (letter === "-") void invoke("zoom", { steps: -1 });
         if (letter === "a") void invoke("choose", { what: "all" });
         if (letter === "r") void invoke("choose", { what: "repeat" });
         if (letter === "c") void invoke("pick_color");
@@ -198,13 +204,24 @@ export function Overlay({ index }: { index: number }) {
     });
   }
 
+  /** Una muesca, un nivel; los paneles táctiles mandan muchos avisos pequeños. */
+  function turnWheel(event: React.WheelEvent) {
+    const state = wheel.current;
+    state.sum = Math.sign(event.deltaY) === Math.sign(state.sum) ? state.sum + event.deltaY : event.deltaY;
+    if (Math.abs(state.sum) < 30 || event.timeStamp - state.at < 40) return;
+    void invoke("zoom", { steps: state.sum < 0 ? 1 : -1 });
+    wheel.current = { sum: 0, at: event.timeStamp };
+  }
+
   const monitor = shot?.monitors[index];
-  // Píxel físico -> píxel CSS de esta ventana.
-  const sx = monitor ? innerWidth / monitor.width : 1;
-  const sy = monitor ? innerHeight / monitor.height : 1;
+  const view = selection?.views?.[index] ?? { zoom: 1, x: monitor?.x ?? 0, y: monitor?.y ?? 0 };
+  const { zoom } = view;
+  // Píxel físico -> píxel CSS de esta ventana, con lo ampliado.
+  const sx = monitor ? (innerWidth / monitor.width) * zoom : 1;
+  const sy = monitor ? (innerHeight / monitor.height) * zoom : 1;
   const local = (rect: Rect) => ({
-    left: (rect.x - monitor!.x) * sx,
-    top: (rect.y - monitor!.y) * sy,
+    left: (rect.x - view.x) * sx,
+    top: (rect.y - view.y) * sy,
     width: rect.width * sx,
     height: rect.height * sy,
   });
@@ -217,7 +234,8 @@ export function Overlay({ index }: { index: number }) {
     cursor[0] < monitor.x + monitor.width &&
     cursor[1] >= monitor.y &&
     cursor[1] < monitor.y + monitor.height;
-  const showLoupe = here && !selection.pending;
+  // Ampliado, los píxeles ya se ven sin lupa.
+  const showLoupe = here && !selection.pending && zoom < 4;
 
   useEffect(() => {
     const canvas = loupe.current;
@@ -290,14 +308,14 @@ export function Overlay({ index }: { index: number }) {
   function spot(event: React.PointerEvent): Point {
     const clamp = (value: number, min: number, size: number) => Math.max(min, Math.min(min + size, value));
     return [
-      clamp(Math.round(monitor!.x + event.clientX / sx), region!.x, region!.width),
-      clamp(Math.round(monitor!.y + event.clientY / sy), region!.y, region!.height),
+      clamp(Math.round(view.x + event.clientX / sx), region!.x, region!.width),
+      clamp(Math.round(view.y + event.clientY / sy), region!.y, region!.height),
     ];
   }
 
   function draw(event: React.PointerEvent) {
     const [x, y] = spot(event);
-    const inside = x === Math.round(monitor!.x + event.clientX / sx) && y === Math.round(monitor!.y + event.clientY / sy);
+    const inside = x === Math.round(view.x + event.clientX / sx) && y === Math.round(view.y + event.clientY / sy);
     if (!inside) return; // fuera de la región no se dibuja ni se pierde lo hecho
     const item: Item = {
       id: Math.max(0, ...items.map((i) => i.id)) + 1,
@@ -314,7 +332,7 @@ export function Overlay({ index }: { index: number }) {
 
   const rect = selection?.rect ?? selection?.hover;
   const box = rect ? local(rect) : null;
-  const point = here ? [(cursor[0] - monitor.x) * sx, (cursor[1] - monitor.y) * sy] : null;
+  const point = here ? [(cursor[0] - view.x) * sx, (cursor[1] - view.y) * sy] : null;
   // La barra va en la ventana donde termina la región.
   const bar =
     selection?.pending &&
@@ -332,6 +350,11 @@ export function Overlay({ index }: { index: number }) {
         void invoke("cancel");
       }}
       onPointerDown={(event) => {
+        if (event.button === 1 && zoom > 1) {
+          panning.current = true;
+          grabbed.current = [event.clientX, event.clientY];
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
         if (event.button !== 0) return;
         if (tool && selection?.pending) return draw(event);
         if (items.length || result || busy) return; // así, la región solo se suelta con Esc
@@ -339,7 +362,15 @@ export function Overlay({ index }: { index: number }) {
         event.currentTarget.setPointerCapture(event.pointerId);
         void invoke("pointer", { phase: "down" });
       }}
+      onWheel={turnWheel}
       onPointerMove={(event) => {
+        if (panning.current) {
+          const last = grabbed.current;
+          grabbed.current = [event.clientX, event.clientY];
+          return void invoke("pan", {
+            index, dx: ((event.clientX - last[0]) / sx) * zoom, dy: ((event.clientY - last[1]) / sy) * zoom,
+          });
+        }
         if (!drawing) return move();
         const point = spot(event);
         setDrawing({
@@ -348,6 +379,7 @@ export function Overlay({ index }: { index: number }) {
         });
       }}
       onPointerUp={(event) => {
+        panning.current = false;
         if (drawing) {
           setDrawing(null);
           const box = bounds(drawing);
@@ -365,12 +397,22 @@ export function Overlay({ index }: { index: number }) {
         className="shot"
         src={convertFileSrc(`${shot.id}/${index}`, "shot")}
         onLoad={() => void ready()}
+        style={zoom > 1 ? {
+          transform: `translate(${(monitor.x - view.x) * sx}px, ${(monitor.y - view.y) * sy}px) scale(${zoom})`,
+          transformOrigin: "0 0", imageRendering: "pixelated",
+        } : undefined}
         draggable={false}
         alt=""
       />
       {box ? (
-        <div className={selection!.rect ? "selection" : "selection hover"} style={box}>
-          <span className="size">
+        <div className={selection!.rect ? "selection" : "selection hover"}
+          // Ampliada, la región puede quedar lejos: la sombra crece con ella.
+          style={zoom > 1 ? { ...box, boxShadow: `0 0 0 ${100 * (zoom + 1)}vmax #06080e7d` } : box}
+        >
+          <span
+            className="size"
+            style={zoom > 1 ? { left: Math.max(0, 8 - box.left), bottom: "auto", top: Math.max(8, box.top - 34) - box.top } : undefined}
+          >
             {rect!.width} × {rect!.height}
           </span>
         </div>
@@ -383,7 +425,10 @@ export function Overlay({ index }: { index: number }) {
           className="drawn"
           width={part!.width}
           height={part!.height}
-          style={{ left: part!.x * sx, top: part!.y * sy, width: part!.width * sx, height: part!.height * sy }}
+          style={{
+            ...local({ ...part!, x: part!.x + monitor.x, y: part!.y + monitor.y }),
+            imageRendering: zoom > 1 ? "pixelated" : undefined,
+          }}
         />
       )}
       {showLoupe && point && (
@@ -407,7 +452,8 @@ export function Overlay({ index }: { index: number }) {
           className="toolbar"
           style={{
             left: Math.max(8, Math.min(box.left + box.width - width, innerWidth - width - 8)),
-            top: box.top + box.height + 66 > innerHeight ? box.top + box.height - 58 : box.top + box.height + 10,
+            top: Math.max(8, box.top + box.height + 66 > innerHeight
+              ? Math.min(box.top + box.height, innerHeight) - 58 : box.top + box.height + 10),
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
@@ -471,13 +517,14 @@ export function Overlay({ index }: { index: number }) {
           className="reading"
           style={
             innerWidth - box.left - box.width > 360
-              ? { left: box.left + box.width + 12, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+              ? { left: Math.max(8, box.left + box.width + 12), top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
               : box.left > 360
-                ? { left: box.left - 352, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+                ? { left: Math.min(box.left, innerWidth) - 352, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
                 : { right: 12, top: 56 }
           }
           onPointerDown={(event) => event.stopPropagation()}
           onContextMenu={(event) => event.stopPropagation()}
+          onWheel={(event) => event.stopPropagation()}
         >
           <header>
             <b>{result.image ? "Traducción" : "Texto leído"}</b>
@@ -488,8 +535,9 @@ export function Overlay({ index }: { index: number }) {
           {result.notice && <small>{result.notice}</small>}
         </div>
       )}
+      {zoom > 1 && <div className="zoom">{zoom}× · botón central: mover · 0: ver todo</div>}
       {!selection?.dragging && !selection?.pending && (
-        <div className="hint">Arrastra · clic: ventana · Enter monitor · A todo · R repetir · C color · Esc salir</div>
+        <div className="hint">Arrastra · clic: ventana · rueda: zoom · Enter monitor · A todo · R repetir · C color · Esc salir</div>
       )}
     </div>
   );

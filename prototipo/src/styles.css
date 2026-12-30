@@ -44,13 +44,14 @@ body.overlay { background: #000; overflow: hidden; }
   position: absolute; outline: 2px solid var(--accent); pointer-events: none;
   box-shadow: 0 0 0 100vmax #06080e7d;
 }
-.size, .hint, .loupe span {
+.size, .hint, .zoom, .loupe span {
   position: absolute; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums;
   background: #14161ceb; border-radius: 7px; padding: 5px 10px;
 }
 .size { left: 0; bottom: calc(100% + 8px); }
 .selection .size { max-width: none; }
 .hint { top: 22px; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.zoom { left: 16px; bottom: 16px; pointer-events: none; }
 .loupe {
   position: absolute; width: 135px; height: 135px; pointer-events: none;
   border: 1px solid #ffffffc8; border-radius: 12px; box-shadow: 0 10px 30px #0008;

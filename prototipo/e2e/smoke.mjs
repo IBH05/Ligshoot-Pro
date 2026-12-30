@@ -697,6 +697,27 @@ try {
   await main.getByRole("button", { name: /Volver/ }).click();
   check((await main.locator(".history li").count()) === stored, "sin historial no se guarda, pero se puede editar");
 
+  // --- zoom con la rueda: lo elegido ampliado también es exacto ----------
+  target = await open(RED);
+  system("hotkey", { Text: "17,18,75" });
+  await until("la selección para ampliar", shown);
+  await sleep(600);
+  const badge = overlay.locator(".zoom");
+  // Sobre la esquina de la ventana roja, que se queda donde está.
+  system("wheel", { X: RED.X, Y: RED.Y, X2: 3 });
+  await until("el zoom", async () => (await badge.count()) && /^4×/.test(await badge.innerText()), 5000);
+  desktop("9-zoom");
+  // A 4 aumentos, del píxel 100 al 149 y del 100 al 119 de la captura.
+  system("drag", { X: RED.X, Y: RED.Y, X2: RED.X + 195, Y2: RED.Y + 75 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("clear");
+  system("enter");
+  await until("la captura ampliada", async () => (await state()).reports.length === captures + 2);
+  target.kill();
+  const near = JSON.parse(system("clipboard"));
+  check(near.width === 50 && near.height === 20 && near.red === 1000,
+    `con zoom, la región es exacta: ${near.width}×${near.height}, ${near.red} rojos`);
+
   // Los ajustes siguen tras reiniciar, y con --oculto no aparece la ventana.
   await browser.close().catch(() => undefined);
   app.kill();

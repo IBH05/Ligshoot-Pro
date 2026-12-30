@@ -68,6 +68,13 @@ switch ($Action) {
     [void][Input]::SetCursorPos($X2, $Y2); Start-Sleep -Milliseconds 200
     [Input]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   }
+  'wheel' {
+    # X2 muescas hacia delante.
+    [void][Input]::SetCursorPos($X, $Y); Start-Sleep -Milliseconds 200
+    foreach ($step in 1..$X2) {
+      [Input]::mouse_event(0x0800, 0, 0, 120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
+    }
+  }
   'clipboard' {
     $image = [Windows.Forms.Clipboard]::GetImage()
     if (-not $image) { '{}'; break }

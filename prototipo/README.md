@@ -83,6 +83,13 @@ F8 deja de llegar a otros programas (en Word amplía la selección): cámbialo e
 - En programas abiertos como administrador, Windows no deja copiar ni pegar.
 - Se compila con `python corrector/empaquetar.py` (JDK 21 y Maven).
 
+## Zoom al capturar
+
+La **rueda** amplía hasta 16× alrededor del ratón, antes, durante o después de elegir la
+región, y también al dibujar. El **botón central** arrastra la imagen, `+` y `-` hacen lo mismo que la
+rueda y `0` vuelve a verlo todo. Ampliar solo cambia lo que ves: la captura sale a su tamaño
+real, y así se elige con exactitud de un píxel. Las flechas mueven el ratón de píxel en píxel.
+
 ## Leer, traducir y Lens sin salir de la captura
 
 En la misma barra, sin abrir el editor ni añadir nada al historial:

@@ -17,7 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use frame::Frame;
-use selection::{Drag, Rect};
+use selection::{Drag, Rect, View};
 use serde::Serialize;
 use settings::After;
 use tauri::menu::{Menu, MenuItem};
@@ -41,9 +41,24 @@ struct Session {
     /// Las ventanas que había al capturar, de arriba abajo.
     windows: Vec<Rect>,
     drag: Drag,
+    /// Lo que se ve de cada monitor; al ampliar, una parte.
+    views: Vec<View>,
     started: Option<Instant>,
     capture_ms: u64,
     visible_ms: Option<u64>,
+}
+
+impl Session {
+    /// El píxel de la captura que hay bajo el ratón, y a cuánto se ve.
+    fn pointed(&self, cursor: (i32, i32)) -> ((i32, i32), i32) {
+        self.monitors
+            .iter()
+            .zip(&self.views)
+            .find(|(monitor, _)| monitor.contains(cursor))
+            .map_or((cursor, 1), |(monitor, view)| {
+                (view.pixel(*monitor, cursor), view.zoom)
+            })
+    }
 }
 
 #[derive(Default)]
@@ -95,6 +110,7 @@ struct Selection {
     pending: bool,
     /// Lo que elegiría un clic, mientras no haya región.
     hover: Option<Rect>,
+    views: Vec<View>,
 }
 
 impl Selection {
@@ -105,6 +121,7 @@ impl Selection {
             rect: drag.rect,
             dragging: drag.dragging,
             pending: drag.rect.is_some() && !drag.dragging,
+            views: session.views.clone(),
             hover: match drag.rect {
                 Some(_) => None,
                 None => selection::hovered(&session.windows, &session.monitors, cursor),
@@ -223,6 +240,7 @@ fn start_capture(app: &AppHandle) -> Result<(), String> {
         shared.session = Session {
             id,
             frame: Some(frame),
+            views: monitors.iter().copied().map(View::whole).collect(),
             monitors: monitors.clone(),
             windows,
             started: Some(started),
@@ -389,6 +407,8 @@ fn pointer(app: AppHandle, phase: &str) {
         if session.frame.is_none() {
             return;
         }
+        let (cursor, zoom) = session.pointed(cursor);
+        session.drag.zoom = zoom;
         match phase {
             "down" => session.drag.down(cursor),
             "up" => {
@@ -400,6 +420,49 @@ fn pointer(app: AppHandle, phase: &str) {
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
+}
+
+/// Cambia lo que se ve de un monitor y lo cuenta a todas las ventanas.
+fn look(app: &AppHandle, change: impl FnOnce(&[Rect], &mut [View])) {
+    let cursor = platform::cursor();
+    let message = {
+        let mut shared = lock(app);
+        let session = &mut shared.session;
+        if session.frame.is_none() {
+            return;
+        }
+        change(&session.monitors, &mut session.views);
+        let (cursor, _) = session.pointed(cursor);
+        Selection::of(session, cursor)
+    };
+    let _ = app.emit("selection", message);
+}
+
+/// Rueda del ratón: amplía o aleja alrededor del cursor; sin `steps`, lo deja entero.
+#[tauri::command]
+fn zoom(app: AppHandle, steps: Option<i32>) {
+    let cursor = platform::cursor();
+    look(&app, |monitors, views| {
+        for (monitor, view) in monitors.iter().zip(views) {
+            match steps {
+                None => *view = View::whole(*monitor),
+                Some(steps) if monitor.contains(cursor) => {
+                    *view = view.zoomed(*monitor, cursor, steps);
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Mueve la imagen ampliada del monitor `index`, en píxeles de pantalla.
+#[tauri::command]
+fn pan(app: AppHandle, index: usize, dx: f64, dy: f64) {
+    look(&app, |monitors, views| {
+        if let (Some(monitor), Some(view)) = (monitors.get(index), views.get_mut(index)) {
+            *view = view.panned(*monitor, (dx, dy));
+        }
+    });
 }
 
 /// Elegir con el teclado: `monitor`, `all`, `repeat` o `none` (soltar la región).
@@ -425,6 +488,7 @@ fn choose(app: AppHandle, what: &str) {
             return;
         }
         session.drag.select(rect);
+        let (cursor, _) = session.pointed(cursor);
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
@@ -449,10 +513,13 @@ fn arrow(app: AppHandle, dx: i32, dy: i32, resize: bool) {
                 session.drag.select(Some(next));
             }
             None => {
-                cursor = (cursor.0 + dx, cursor.1 + dy);
+                // Un paso es un píxel de la captura, también ampliada.
+                let (_, zoom) = session.pointed(cursor);
+                cursor = (cursor.0 + dx * zoom, cursor.1 + dy * zoom);
                 platform::set_cursor(cursor);
             }
         }
+        let (cursor, _) = session.pointed(cursor);
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
@@ -461,11 +528,12 @@ fn arrow(app: AppHandle, dx: i32, dy: i32, resize: bool) {
 /// Copia el color que hay bajo el cursor y cierra.
 #[tauri::command]
 async fn pick_color(app: AppHandle) {
-    let color = lock(&app)
-        .session
-        .frame
-        .as_ref()
-        .and_then(|frame| frame.color_at(platform::cursor()));
+    let color = {
+        let shared = lock(&app);
+        let (pixel, _) = shared.session.pointed(platform::cursor());
+        let frame = shared.session.frame.as_ref();
+        frame.and_then(|frame| frame.color_at(pixel))
+    };
     let Some(color) = color else { return };
     close(&app);
     let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(color));
@@ -1139,6 +1207,8 @@ fn main() {
             ready,
             painted,
             pointer,
+            zoom,
+            pan,
             choose,
             arrow,
             pick_color,
