@@ -125,6 +125,30 @@ def read(count):
                        "loaded": loaded, "memory": peak_memory()})
 
 
+def endure(rounds):
+    """Abre y usa los dos modelos una y otra vez en el mismo proceso."""
+    from rapidocr.ch_ppocr_rec.typings import TextRecInput
+    images = samples(120)[1]
+    for number in range(rounds):
+        for full in ("1", ""):
+            os.environ["QUICKSNAP_OCR_FULL"] = full
+            reader = ocr_engine._build("openvino", detector=number % 2 == 0).text_rec
+            print(f"vuelta {number}, {'original' if full else '8 bits'}: abierto", flush=True)
+            for start in range(0, len(images), 20):
+                reader(TextRecInput(images[start:start + 20], True))
+
+
+def endurance():
+    """Un fallo de estas librerías cierra el programa entero: se busca a propósito."""
+    for attempt in range(8):
+        done = subprocess.run([sys.executable, "-X", "faulthandler", __file__, "3", "--aguante"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        last = (done.stdout.splitlines() or ["nada"])[-1]
+        print(f"aguante {attempt}: salida {done.returncode}, {last}", flush=True)
+        if done.returncode:
+            print(done.stderr[-3000:], flush=True)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     count = int(sys.argv[1]) if sys.argv[1:] else 1500
@@ -151,6 +175,7 @@ def main():
         print(f"Distintos: {len(different)}")
         for expected, original, light in different[:25]:
             print(f"   {expected!r}: original {original!r}, a 8 bits {light!r}")
+    endurance()
     if len(results) < len(VARIANTS):
         raise SystemExit(1)
 
@@ -158,5 +183,7 @@ def main():
 if __name__ == "__main__":
     if "--leer" in sys.argv:
         print(read(int(sys.argv[1])))
+    elif "--aguante" in sys.argv:
+        endure(int(sys.argv[1]))
     else:
         main()

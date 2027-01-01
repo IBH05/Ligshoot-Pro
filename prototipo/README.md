@@ -104,6 +104,10 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
 
 `Ctrl+C` copia el texto leído o traducido; sin él, la imagen.
 
+Si en las últimas dos horas usaste el texto, la zona se va leyendo sola en cuanto la dejas
+quieta, para que **Leer texto** y **Traducir** salgan antes. Se hace en tu equipo: por
+adelantado no se envía nada. Si cambias la zona o la sueltas, se deja de leer.
+
 ## Anotar sin salir de la captura
 
 Con la región elegida, la barra trae flecha, rectángulo, lápiz, resaltador, pasos y bloque

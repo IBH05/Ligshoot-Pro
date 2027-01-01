@@ -10,3 +10,4 @@ La primera con instalador y actualizaciones.
 - La traducción va apareciendo por partes y se puede cancelar.
 - Elige a qué idioma traducir sin salir de la captura.
 - Zoom con la rueda mientras capturas.
+- Lee y traduce más rápido en tu equipo.
