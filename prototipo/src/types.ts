@@ -19,6 +19,8 @@ export interface Selection {
   pending: boolean;
   /** Lo que elegiría un clic, mientras no haya región. */
   hover: Rect | null;
+  /** Lo que se ve de cada monitor: la esquina, en píxeles de escritorio. */
+  views?: { zoom: number; x: number; y: number }[];
 }
 
 export interface Report {

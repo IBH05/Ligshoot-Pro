@@ -2,11 +2,12 @@
 //!
 //! Cada mensaje es una línea JSON con `bytes`, seguida de esos bytes.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -61,9 +62,12 @@ fn command() -> Result<Command, String> {
     Err("Falta el motor de texto: la carpeta «motor» debe estar junto al programa".into())
 }
 
+/// Aparte del motor: un «cancelar» se escribe mientras se espera la respuesta.
+type Input = Arc<Mutex<ChildStdin>>;
+
 pub struct Engine {
     child: Child,
-    input: ChildStdin,
+    input: Input,
     answers: Receiver<Result<Message, String>>,
 }
 
@@ -82,7 +86,7 @@ impl Engine {
         let mut child = command
             .spawn()
             .map_err(|e| format!("No se pudo abrir el motor de texto: {e}"))?;
-        let input = child.stdin.take().ok_or("Sin entrada")?;
+        let input = Arc::new(Mutex::new(child.stdin.take().ok_or("Sin entrada")?));
         let mut output = BufReader::new(child.stdout.take().ok_or("Sin salida")?);
         let (sender, answers) = mpsc::channel();
         std::thread::spawn(move || loop {
@@ -104,12 +108,35 @@ impl Engine {
     }
 
     /// Un error aquí deja el canal inservible: hay que descartar el motor.
-    pub fn ask(&mut self, json: Value, data: &[u8]) -> Result<Message, String> {
-        write_message(&mut self.input, json, data)
-            .map_err(|e| format!("El motor de texto se cerró: {e}"))?;
-        self.answers
+    /// Los avances (`partial`) pasan por `advance` hasta que llega la respuesta.
+    pub fn ask(
+        &mut self,
+        json: Value,
+        data: &[u8],
+        advance: &dyn Fn(Message),
+    ) -> Result<Message, String> {
+        send(&self.input, json, data).map_err(|e| format!("El motor de texto se cerró: {e}"))?;
+        last_answer(&self.answers, advance)
+    }
+}
+
+fn send(input: &Input, json: Value, data: &[u8]) -> std::io::Result<()> {
+    let mut input = input.lock().unwrap_or_else(PoisonError::into_inner);
+    write_message(&mut *input, json, data)
+}
+
+fn last_answer(
+    answers: &Receiver<Result<Message, String>>,
+    advance: &dyn Fn(Message),
+) -> Result<Message, String> {
+    loop {
+        let message = answers
             .recv_timeout(TIMEOUT)
-            .map_err(|_| "El motor de texto no responde".to_owned())?
+            .map_err(|_| "El motor de texto no responde".to_owned())??;
+        if message.json["partial"] != true {
+            return Ok(message);
+        }
+        advance(message);
     }
 }
 
@@ -120,28 +147,83 @@ impl Drop for Engine {
     }
 }
 
-/// El motor abierto, si lo hay, y cuándo se usó por última vez.
+/// Qué se está pidiendo y qué ya no hace falta. Los `id` no se repiten.
 #[derive(Default)]
-pub struct Shared(Mutex<Option<(Engine, Instant)>>);
+struct Turns {
+    running: Option<(String, Input)>,
+    cancelled: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct Shared {
+    /// El motor abierto, si lo hay, y cuándo se usó por última vez.
+    engine: Mutex<Option<(Engine, Instant)>>,
+    turns: Mutex<Turns>,
+}
 
 impl Shared {
     /// Lo arranca si hace falta. Las peticiones van de una en una.
-    pub fn ask(&self, json: Value, data: &[u8]) -> Result<Message, String> {
-        let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
+    pub fn ask(
+        &self,
+        json: Value,
+        data: &[u8],
+        advance: &dyn Fn(Message),
+    ) -> Result<Message, String> {
+        let id = json["id"].as_str().map(str::to_owned);
+        let mut slot = self.engine.lock().unwrap_or_else(PoisonError::into_inner);
+        // Se canceló mientras esperaba su turno: ni se empieza.
+        if id
+            .as_ref()
+            .is_some_and(|id| self.turns().cancelled.remove(id))
+        {
+            return Ok(stopped());
+        }
         let mut engine = match slot.take() {
             Some((engine, _)) => engine,
             None => Engine::start()?,
         };
+        if let Some(id) = &id {
+            let mut turns = self.turns();
+            if turns.cancelled.remove(id) {
+                *slot = Some((engine, Instant::now()));
+                return Ok(stopped());
+            }
+            turns.running = Some((id.clone(), engine.input.clone()));
+        }
+        let answer = engine.ask(json, data, advance);
+        if let Some(id) = &id {
+            let mut turns = self.turns();
+            turns.running = None;
+            turns.cancelled.remove(id);
+        }
         // Si falla no se guarda: la próxima petición abre uno nuevo.
-        let answer = engine.ask(json, data)?;
+        let answer = answer?;
         *slot = Some((engine, Instant::now()));
         Ok(answer)
+    }
+
+    fn turns(&self) -> std::sync::MutexGuard<'_, Turns> {
+        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Corta una petición, esté en marcha o esperando turno. El motor sigue abierto.
+    pub fn cancel(&self, id: &str) {
+        let input = {
+            let mut turns = self.turns();
+            turns.cancelled.insert(id.to_owned());
+            match &turns.running {
+                Some((running, input)) if running == id => input.clone(),
+                _ => return,
+            }
+        };
+        // Si ya no escucha, quien espera la respuesta se entera por su lado.
+        let _ = send(&input, serde_json::json!({"cmd": "cancel", "id": id}), &[]);
     }
 
     /// Lo cierra si lleva `limit` sin peticiones y no está descargando nada.
     pub fn close_if_idle(&self, limit: Duration) {
         // Ocupado significa en uso: se mirará en la siguiente vuelta.
-        let Ok(mut slot) = self.0.try_lock() else {
+        let Ok(mut slot) = self.engine.try_lock() else {
             return;
         };
         if !matches!(&*slot, Some((_, used)) if used.elapsed() >= limit) {
@@ -150,12 +232,19 @@ impl Shared {
         let Some((mut engine, _)) = slot.take() else {
             return;
         };
-        match engine.ask(serde_json::json!({"cmd": "status"}), &[]) {
+        match engine.ask(serde_json::json!({"cmd": "status"}), &[], &|_| ()) {
             Ok(answer) if answer.json["target"].is_string() => {
                 *slot = Some((engine, Instant::now()));
             }
             _ => {} // al soltarlo se cierra el proceso
         }
+    }
+}
+
+fn stopped() -> Message {
+    Message {
+        json: serde_json::json!({"ok": false, "stopped": true, "error": "Cancelado"}),
+        data: Vec::new(),
     }
 }
 
@@ -196,6 +285,34 @@ mod tests {
             "ping"
         );
         assert!(read_message(&mut source).unwrap().is_none());
+    }
+
+    #[test]
+    fn progress_arrives_before_the_answer() {
+        let (sender, answers) = mpsc::channel();
+        for json in [
+            json!({"partial": true, "done": 1}),
+            json!({"partial": true, "done": 2}),
+            json!({"ok": true}),
+        ] {
+            sender.send(Ok(Message { json, data: vec![] })).unwrap();
+        }
+        let seen = std::cell::RefCell::new(Vec::new());
+        let answer = last_answer(&answers, &|m| {
+            seen.borrow_mut().push(m.json["done"].clone())
+        });
+        assert_eq!(answer.unwrap().json["ok"], true);
+        assert_eq!(*seen.borrow(), [json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn what_was_cancelled_while_waiting_is_not_even_started() {
+        let shared = Shared::default();
+        shared.cancel("una");
+        let ask = |id: &str| shared.ask(json!({"cmd": "ping", "id": id}), &[], &|_| ());
+        assert_eq!(ask("una").unwrap().json["stopped"], true);
+        assert!(shared.turns().cancelled.is_empty());
+        assert!(shared.engine.lock().unwrap().is_none());
     }
 
     #[test]

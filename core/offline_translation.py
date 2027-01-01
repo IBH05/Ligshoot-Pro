@@ -7,14 +7,18 @@ Se descargan de una versión fija y se comprueba la huella de cada archivo.
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
 import threading
 import urllib.request
+from collections import OrderedDict, deque
 
+from core import stopping
 from core.settings import data_dir
 
+log = logging.getLogger(__name__)
 _URL = "https://huggingface.co/CristianRojaas/{repo}/resolve/{revision}/{name}"
 # idioma de destino -> (origen, repositorio, revisión, {archivo: sha256})
 MODELS = {
@@ -65,6 +69,16 @@ _GLOSSARY = {
 _TERMS = {"es": [("pull request", "solicitud de retiro", "pull request"),
                  ("pull request", "solicitud de extracción", "pull request")],
           "en": []}
+# Varias frases a la vez con pocos hilos cada una: una pantalla llena tarda casi
+# la mitad que de una en una con todos, y ocupa lo mismo. Con un solo hilo por
+# frase, las sueltas irían más lentas (tools/translation_ajustes.py).
+_LOGICAL = os.cpu_count() or 4
+WORKERS = max(1, min(4, _LOGICAL * 3 // 4))
+THREADS = max(min(2, _LOGICAL), _LOGICAL // 8)
+BEAMS = 2           # con 4 tarda un 40 % más y no acierta más
+BATCH = 8           # frases por trabajador
+MEMORY = 4000       # frases que se recuerdan: los menús y botones se repiten
+_memory = OrderedDict()     # (destino, frase) -> traducción
 _loaded = {}
 _lock = threading.Lock()
 
@@ -121,7 +135,8 @@ def _load(target):
         path = folder(target)
         json.loads((path / "config.json").read_text(encoding="utf-8"))
         _loaded[target] = (
-            ctranslate2.Translator(str(path), compute_type="int8", intra_threads=4),
+            ctranslate2.Translator(str(path), compute_type="int8",
+                                   inter_threads=WORKERS, intra_threads=THREADS),
             sentencepiece.SentencePieceProcessor(model_file=str(path / "source.spm")),
             sentencepiece.SentencePieceProcessor(model_file=str(path / "target.spm")))
     return _loaded[target]
@@ -162,22 +177,69 @@ def _unexplained(tokens):
                for i, token in enumerate(tokens))
 
 
+def _decode(translator, sentences, copy):
+    """Las fichas de cada frase, repartidas entre los trabajadores."""
+    found = [None] * len(sentences)
+    # Las parecidas de largo van juntas, y las largas primero.
+    order = sorted(range(len(sentences)), key=lambda i: -len(sentences[i]))
+    size = min(BATCH, -(-len(order) // WORKERS))
+    running = deque()
+
+    def collect():
+        group, results = running.popleft()
+        for i, result in zip(group, results):
+            found[i] = result.result().hypotheses[0]
+
+    for start in range(0, len(order), size or 1):
+        stopping.check()
+        if len(running) > WORKERS:      # lo ya encargado no se puede cortar
+            collect()
+        group = order[start:start + size]
+        running.append((group, translator.translate_batch(
+            [sentences[i] for i in group], beam_size=BEAMS, replace_unknowns=copy,
+            asynchronous=True)))
+    while running:
+        stopping.check()
+        collect()
+    return found
+
+
 def _run(translator, batch):
     """Las fichas traducidas de cada frase.
 
     Copiar del original lo desconocido pone la palabra inglesa delante de
     «ndice»: solo se hace cuando no es una mayúscula que se sabe reponer.
     """
-    def ask(sentences, copy):
-        return [r.hypotheses[0] for r in translator.translate_batch(
-            sentences, beam_size=4, replace_unknowns=copy)]
-
-    found = ask(batch, False)
+    found = _decode(translator, batch, False)
     again = [i for i, tokens in enumerate(found) if _unexplained(tokens)]
-    if again:
-        for i, tokens in zip(again, ask([batch[i] for i in again], True)):
-            found[i] = tokens
+    for i, tokens in zip(again, _decode(translator, [batch[i] for i in again], True)):
+        found[i] = tokens
     return [[t for t in tokens if t != "<unk>"] for tokens in found]
+
+
+def _sentences(sentences, target):
+    """{frase: traducción}, sin repetir trabajo dentro del texto ni entre capturas."""
+    with _lock:
+        translator, source, output = _load(target)
+        new = [s for s in dict.fromkeys(sentences) if (target, s) not in _memory]
+        batch = [source.encode(s, out_type=str) + ["</s>"] for s in new]
+        for sentence, tokens in zip(new, _run(translator, batch)):
+            _memory[target, sentence] = output.decode(tokens)
+        found = {s: _memory[target, s] for s in sentences}
+        for sentence in found:
+            _memory.move_to_end((target, sentence))
+        while len(_memory) > MEMORY:
+            _memory.popitem(last=False)
+    return found
+
+
+def warm(target):
+    """Va cargando el modelo mientras se lee la imagen. Los fallos salen al traducir."""
+    try:
+        with _lock:
+            _load(target)
+    except Exception:  # noqa: BLE001
+        log.info("Precarga del traductor", exc_info=True)
 
 
 def _finish(source, result, target):
@@ -207,19 +269,13 @@ def translate(text, target="es"):
     lines = [_SENTENCE.split(line.capitalize() if loud else line)
              if wanted and not fixed else []
              for line, wanted, loud, fixed in zip(bare, pending, shouting, known)]
-    translated = iter([])
-    if any(lines):
-        with _lock:
-            translator, source, output = _load(target)
-            batch = [source.encode(s, out_type=str) + ["</s>"]
-                     for sentences in lines for s in sentences]
-            translated = iter([output.decode(t) for t in _run(translator, batch)])
+    translated = _sentences([s for each in lines for s in each], target) if any(lines) else {}
     done = []
     for line, mark, sentences, loud, fixed in zip(original, bullets, lines, shouting, known):
         if fixed:
             result = fixed
         elif sentences:
-            result = _finish(line, " ".join(next(translated) for _ in sentences), target)
+            result = _finish(line, " ".join(translated[s] for s in sentences), target)
         else:
             done.append(line)
             continue

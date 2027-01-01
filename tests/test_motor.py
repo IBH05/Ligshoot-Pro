@@ -43,10 +43,87 @@ def picture(width=200, height=60):
     return bytes([255, 255, 255, 255]) * (width * height)
 
 
+class Channel:
+    """Una entrada a la que se le escribe mientras el motor trabaja."""
+
+    def __init__(self):
+        read, write = os.pipe()
+        self.source, self._write = os.fdopen(read, "rb"), os.fdopen(write, "wb")
+
+    def send(self, request, payload=b""):
+        self._write.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n" + payload)
+        self._write.flush()
+
+    def close(self):
+        self._write.close()
+
+
+class CancelTest(unittest.TestCase):
+    def serve(self, channel):
+        out = io.BytesIO()
+        motor.serve(channel.source, out)
+        channel.source.close()
+        return [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_a_running_request_stops_and_the_next_one_works(self):
+        channel = Channel()
+        channel.send({"cmd": "larga", "id": "a"})
+
+        def handle(request, *_):
+            if request["cmd"] != "larga":
+                return {"hecho": request["cmd"]}, b""
+            channel.send({"cmd": "cancel", "id": "a"})
+            channel.send({"cmd": "otra", "id": "b"})
+            channel.close()
+            for _ in range(500):
+                motor.stopping.check()
+                time.sleep(0.01)
+            return {}, b""
+
+        with mock.patch.object(motor, "handle", handle):
+            first, second = self.serve(channel)
+        self.assertEqual((first["ok"], first.get("stopped"), first["error"]), (False, True, "Cancelado"))
+        self.assertEqual((second["ok"], second["hecho"]), (True, "otra"))
+
+    def test_a_cancel_may_arrive_first_and_only_stops_its_own(self):
+        channel = Channel()
+        channel.send({"cmd": "cancel", "id": "b"})
+        for name in ("a", "b", "c"):
+            channel.send({"cmd": "ping", "id": name})
+        channel.send({"cmd": "ping"})
+        channel.close()
+        self.assertEqual([a["ok"] for a in self.serve(channel)], [True, False, True, True])
+
+    def test_other_threads_are_not_stopped(self):
+        stop, failed = threading.Event(), []
+        stop.set()
+        motor.stopping.listen(stop)
+        self.addCleanup(motor.stopping.listen, None)
+        with self.assertRaises(motor.stopping.Stopped):
+            motor.stopping.check()
+
+        def tuning():
+            try:
+                motor.stopping.check()
+            except motor.stopping.Stopped as exc:
+                failed.append(exc)
+
+        thread = threading.Thread(target=tuning)
+        thread.start()
+        thread.join()
+        self.assertEqual(failed, [])
+
+
 class PrivacyTest(unittest.TestCase):
     def test_openvino_telemetry_is_blocked(self):
         with self.assertRaises(ImportError):
             import openvino_telemetry  # noqa: F401
+
+
+class ProcessorTest(unittest.TestCase):
+    def test_amx_stays_off(self):
+        # Con AMX a la vista, el lector a 8 bits cierra el programa en Windows.
+        self.assertEqual(os.environ.get("ONEDNN_MAX_CPU_ISA"), "AVX512_CORE_FP16")
 
 
 class MemoryTest(unittest.TestCase):
@@ -58,6 +135,32 @@ class MemoryTest(unittest.TestCase):
         motor.ocr_engine._limit_openvino_memory()      # repetir no lo apila
         config = main.CPUConfig({}).get_config()
         self.assertEqual(config["CPU_RUNTIME_CACHE_CAPACITY"], "0")
+
+
+class WarmTest(unittest.TestCase):
+    def warm(self, **request):
+        with mock.patch.object(motor.ocr_engine, "warm_up") as reader, \
+                mock.patch.object(motor.offline_translation, "installed", return_value=True), \
+                mock.patch.object(motor.advanced_translation, "installed", return_value=False), \
+                mock.patch.object(motor.offline_translation, "warm") as translator:
+            self.assertEqual(motor.handle({"cmd": "warm", "target": "es", **request}, b""), ({}, b""))
+        return reader.called, translator.called
+
+    def test_loads_only_what_will_be_used(self):
+        azure = {"read": {"key": "x"}}
+        self.assertEqual(self.warm(), (True, False))
+        self.assertEqual(self.warm(offline=True, advanced="auto"), (True, True))
+        self.assertEqual(self.warm(azure=azure), (False, False))
+        self.assertEqual(self.warm(azure=azure, offline=True), (True, True))
+
+    def test_reads_ahead_here_but_never_sends_it_out(self):
+        request = {"cmd": "warm", "target": "es", "width": 4, "height": 3}
+        with mock.patch.object(motor.ocr_engine, "recognize") as read, \
+                mock.patch.object(motor.azure, "read") as sent:
+            motor.handle(request, bytes(48))
+            self.assertEqual(read.call_args.args[0].shape, (3, 4, 3))
+            motor.handle({**request, "azure": {"read": {"key": "x"}}}, bytes(48))
+        self.assertEqual((read.call_count, sent.call_count), (1, 0))
 
 
 class MotorTest(unittest.TestCase):

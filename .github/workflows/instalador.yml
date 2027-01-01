@@ -1,0 +1,219 @@
+name: Instalador
+
+# Comprueba el instalador y, a mano (Run workflow), prepara una versión en Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: Preparar el borrador de la versión en Releases
+        type: boolean
+        default: false
+  push:
+    paths:
+      - prototipo/instalador/**
+      - prototipo/NOVEDADES.md
+      - prototipo/package.json
+      - prototipo/src-tauri/tauri.conf.json
+      - prototipo/src-tauri/src/updates.rs
+      - .github/workflows/instalador.yml
+
+permissions:
+  contents: read
+
+jobs:
+  partes:
+    name: Motor, corrector e isla
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      # Cambian poco y tardan: se rehacen solo si cambia algo suyo.
+      - id: guardadas
+        uses: actions/cache@v5
+        with:
+          path: prototipo/partes
+          key: partes-${{ hashFiles('motor/*.py', 'core/**', 'utils/**', 'config.py', 'requirements.txt', 'corrector/src/**', 'corrector/*.py', 'corrector/pom.xml', 'island/src/**', 'island/Cargo.*', 'island/.cargo/*', 'island/build.rs') }}
+      - if: steps.guardadas.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: steps.guardadas.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: corrector/pom.xml
+      - if: steps.guardadas.outputs.cache-hit != 'true'
+        run: |
+          New-Item -ItemType Directory prototipo/partes | Out-Null
+          python -m pip install -r requirements.txt pyinstaller
+          if ($LASTEXITCODE) { exit 1 }
+          python motor/empaquetar.py
+          if ($LASTEXITCODE) { exit 1 }
+          Move-Item motor/dist/motor prototipo/partes/motor
+          python corrector/empaquetar.py
+          if ($LASTEXITCODE) { exit 1 }
+          Move-Item corrector/dist/corrector prototipo/partes/corrector
+          Push-Location island
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
+          Copy-Item island/target/release/isla.exe prototipo/partes/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: partes
+          path: prototipo/partes
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  probar:
+    name: Instalar, actualizar y desinstalar
+    needs: partes
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: prototipo
+    env:
+      CI: "true"
+      # Son para la prueba: más rápidos de compilar y sin comprimir.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      # Una clave de usar y tirar.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ github.workspace }}\prototipo\prueba\clave
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: prototipo/package-lock.json
+      - uses: actions/download-artifact@v6
+        with:
+          name: partes
+          path: prototipo/partes
+      - run: npm ci
+      - name: Compilar dos versiones seguidas
+        shell: bash
+        run: |
+          mkdir -p prueba
+          npx tauri signer generate --ci -w prueba/clave -p "" > /dev/null
+          for version in 0.9.0 0.9.1; do
+            node -e '
+              const { readFileSync, writeFileSync } = require("fs");
+              writeFileSync("prueba/config.json", JSON.stringify({
+                version: process.argv[1],
+                bundle: { createUpdaterArtifacts: true, windows: { nsis: { compression: "none" } } },
+                plugins: { updater: {
+                  pubkey: readFileSync("prueba/clave.pub", "utf8").trim(),
+                  endpoints: ["http://127.0.0.1:8765/latest.json"], dangerousInsecureTransportProtocol: true,
+                } },
+              }));' "$version"
+            npx tauri build --bundles nsis --config instalador/tauri.json --config e2e/tauri.e2e.json --config prueba/config.json
+            mv src-tauri/target/release/bundle/nsis/QuickSnap_${version}_x64-setup.exe* prueba/
+          done
+          ls -la prueba
+      - name: Sin librerías de Visual C++ que falten en un Windows limpio
+        run: |
+          python -m pip install pefile
+          python instalador/librerias.py src-tauri/target/release/quicksnap-prototipo.exe partes/isla.exe partes/motor partes/corrector
+      - run: node instalador/probar.mjs prueba
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: pantallas-instalador
+          path: prototipo/e2e/out
+          if-no-files-found: ignore
+
+  instalador:
+    name: Instalador
+    needs: partes
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: prototipo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: prototipo/package-lock.json
+      - uses: actions/download-artifact@v6
+        with:
+          name: partes
+          path: prototipo/partes
+      - run: npm ci
+      - name: Compilar
+        shell: bash
+        env:
+          CI: "true"
+          CLAVE: ${{ inputs.publicar && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.publicar && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          PUBLICAR: ${{ inputs.publicar }}
+        run: |
+          firmar=()
+          if [ "$PUBLICAR" = true ]; then
+            [ -n "$CLAVE" ] || { echo "::error::Falta el secreto TAURI_SIGNING_PRIVATE_KEY (ver prototipo/README.md, «Publicar una versión»)"; exit 1; }
+            export TAURI_SIGNING_PRIVATE_KEY="$CLAVE"
+            firmar=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          fi
+          npx tauri build --bundles nsis --config instalador/tauri.json "${firmar[@]}"
+          mkdir -p listo
+          mv src-tauri/target/release/bundle/nsis/*-setup.exe* listo/
+          if [ "$PUBLICAR" = true ]; then
+            version=$(node -p 'require("./package.json").version')
+            node instalador/manifiesto.mjs listo/*-setup.exe "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" > listo/novedades.txt
+          fi
+          ls -la listo
+      # El que se publica, tal cual: comprimido y sin puerto de depuración.
+      - name: Instalarlo y abrirlo
+        timeout-minutes: 8
+        run: |
+          $setup = (Get-ChildItem listo/*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\QuickSnap"
+          $time = Measure-Command { $done = Start-Process $setup '/S' -Wait -PassThru }
+          "dato  instalar: $([int]$time.TotalSeconds) s, código $($done.ExitCode)"
+          if ($done.ExitCode -or !(Test-Path "$app\motor\motor.exe")) { exit 1 }
+          "dato  ocupa $([int]((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          $open = Start-Process "$app\quicksnap-prototipo.exe" -PassThru
+          Start-Sleep 15
+          if ($open.HasExited) { "FALLA se cerró sola ($($open.ExitCode))"; exit 1 }
+          "ok    se abre y sigue abierta"
+          Start-Process "$app\uninstall.exe" '/S' -Wait
+          for ($i = 0; (Test-Path $app) -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { "FALLA quedan restos"; exit 1 }
+          "ok    se desinstala con la app abierta"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: instalador
+          path: prototipo/listo
+          compression-level: 0
+          if-no-files-found: error
+
+  publicar:
+    name: Preparar la versión
+    if: inputs.publicar
+    needs: [probar, instalador]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: instalador
+          path: listo
+      # En borrador: nadie la recibe hasta pulsar «Publish release».
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p 'require("./prototipo/package.json").version')
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "QuickSnap $version" \
+            --notes-file listo/novedades.txt listo/*-setup.exe listo/latest.json

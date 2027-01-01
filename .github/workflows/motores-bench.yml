@@ -1,0 +1,81 @@
+name: Banco de motores (casos difíciles)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/translation_dificil.py
+      - tools/ocr_dificil.py
+      - .github/workflows/motores-bench.yml
+
+permissions:
+  contents: read
+
+jobs:
+  traducir:
+    name: Traducir (${{ matrix.name }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: actual, engine: actual }
+          - { name: online, engine: online }
+          - { name: hy-mt3-q4, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "",
+              sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
+          - { name: hy-mt3-q4-sin-mmap, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "--no-mmap",
+              sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
+          - { name: hy-mt3-q4-sin-repack, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "--no-repack",
+              sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: matrix.engine
+        run: python -m pip install -r requirements.txt
+      - if: matrix.engine
+        run: python tools/translation_dificil.py ${{ matrix.engine }}
+      - if: matrix.repo
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir modelo
+          # La última versión puede estar aún publicándose: la primera que lo tenga.
+          for tag in $(gh release list -R ggml-org/llama.cpp -L 15 --json tagName -q '.[].tagName'); do
+            gh release view "$tag" -R ggml-org/llama.cpp --json assets -q '.assets[].name' > nombres.txt
+            name=$(grep -iE 'win.*cpu.*x64.*\.zip$' nombres.txt | head -1 || true)
+            echo "$tag: ${name:-sin Windows CPU} ($(wc -l < nombres.txt) archivos)"
+            [ -n "$name" ] && break
+          done
+          [ -n "$name" ] || { grep -i win nombres.txt; exit 1; }
+          gh release download "$tag" -R ggml-org/llama.cpp -p "$name" -D modelo
+          (cd modelo && 7z x -y ./*.zip > /dev/null)
+          curl -sSLf -o modelo/m.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/${{ matrix.file }}"
+          echo "${{ matrix.sha }}  modelo/m.gguf" | sha256sum -c
+          python tools/translation_dificil.py llama "$(find modelo -name llama-server.exe | head -1)" modelo/m.gguf ${{ matrix.extra }}
+
+  leer:
+    if: github.event_name == 'workflow_dispatch'
+    name: Leer (${{ matrix.model }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [small, medium]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python tools/ocr_dificil.py --model ${{ matrix.model }}

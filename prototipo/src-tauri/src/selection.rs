@@ -86,11 +86,86 @@ pub fn nudge(rect: Rect, (dx, dy): (i32, i32), resize: bool, bounds: Rect) -> Re
     next
 }
 
+/// Enteros: cada píxel de la captura ocupa siempre un cuadrado igual de grande.
+const ZOOMS: [i32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
+
+/// La parte de un monitor que se ve al ampliar; `x`, `y` es su esquina, en
+/// píxeles físicos del escritorio.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct View {
+    pub zoom: i32,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl View {
+    pub fn whole(monitor: Rect) -> View {
+        View {
+            zoom: 1,
+            x: f64::from(monitor.x),
+            y: f64::from(monitor.y),
+        }
+    }
+
+    /// El centro de un píxel de la pantalla, llevado a la captura.
+    fn under(&self, monitor: Rect, (x, y): (i32, i32)) -> (f64, f64) {
+        let zoom = f64::from(self.zoom);
+        (
+            self.x + (f64::from(x - monitor.x) + 0.5) / zoom,
+            self.y + (f64::from(y - monitor.y) + 0.5) / zoom,
+        )
+    }
+
+    /// El píxel de la captura que se ve en ese punto de la pantalla.
+    pub fn pixel(&self, monitor: Rect, point: (i32, i32)) -> (i32, i32) {
+        let (x, y) = self.under(monitor, point);
+        (x.floor() as i32, y.floor() as i32)
+    }
+
+    fn inside(self, monitor: Rect) -> View {
+        let limit = |start: i32, size: i32, value: f64| {
+            let hidden = f64::from(size) - f64::from(size) / f64::from(self.zoom);
+            value.clamp(f64::from(start), f64::from(start) + hidden)
+        };
+        View {
+            zoom: self.zoom,
+            x: limit(monitor.x, monitor.width, self.x),
+            y: limit(monitor.y, monitor.height, self.y),
+        }
+    }
+
+    /// Amplía (`steps` > 0) o aleja; lo que hay bajo `point` no se mueve.
+    pub fn zoomed(self, monitor: Rect, point: (i32, i32), steps: i32) -> View {
+        let level = ZOOMS.iter().position(|z| *z == self.zoom).unwrap_or(0) as i32;
+        let last = ZOOMS.len() as i32 - 1;
+        let zoom = ZOOMS[level.saturating_add(steps).clamp(0, last) as usize];
+        let (x, y) = self.under(monitor, point);
+        View {
+            zoom,
+            x: x - (f64::from(point.0 - monitor.x) + 0.5) / f64::from(zoom),
+            y: y - (f64::from(point.1 - monitor.y) + 0.5) / f64::from(zoom),
+        }
+        .inside(monitor)
+    }
+
+    /// Arrastra la imagen esos píxeles de pantalla.
+    pub fn panned(self, monitor: Rect, (dx, dy): (f64, f64)) -> View {
+        View {
+            zoom: self.zoom,
+            x: self.x - dx / f64::from(self.zoom),
+            y: self.y - dy / f64::from(self.zoom),
+        }
+        .inside(monitor)
+    }
+}
+
 #[derive(Default)]
 pub struct Drag {
     anchor: Option<(i32, i32)>,
     pub rect: Option<Rect>,
     pub dragging: bool,
+    /// Ampliado, unos pocos píxeles ya son un arrastre a propósito.
+    pub zoom: i32,
 }
 
 impl Drag {
@@ -99,12 +174,14 @@ impl Drag {
             anchor: Some(point),
             rect: None,
             dragging: false,
+            zoom: self.zoom,
         };
     }
 
     pub fn moved(&mut self, point: (i32, i32)) {
         let Some(anchor) = self.anchor else { return };
-        let far = (point.0 - anchor.0).abs() + (point.1 - anchor.1).abs() > CLICK_SLOP;
+        let far =
+            (point.0 - anchor.0).abs() + (point.1 - anchor.1).abs() > CLICK_SLOP / self.zoom.max(1);
         if self.dragging || far {
             self.dragging = true;
             self.rect = Some(Rect::between(anchor, point));
@@ -124,6 +201,7 @@ impl Drag {
     pub fn select(&mut self, rect: Option<Rect>) {
         *self = Drag {
             rect,
+            zoom: self.zoom,
             ..Default::default()
         };
     }
@@ -205,6 +283,45 @@ mod tests {
             nudge(rect, (1, -50), true, MAIN),
             Rect::between((0, 0), (10, 0))
         );
+    }
+
+    #[test]
+    fn zooming_keeps_the_pixel_under_the_cursor() {
+        for monitor in [LEFT, MAIN] {
+            for point in [(0, 0), (1, 7), (701, 333), (1919, 1079)] {
+                let point = (monitor.x + point.0, monitor.y + point.1);
+                let mut view = View::whole(monitor);
+                for steps in [1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, 2, -3] {
+                    view = view.zoomed(monitor, point, steps);
+                    assert_eq!(view.pixel(monitor, point), point, "{view:?}");
+                }
+                assert_eq!(view.zoomed(monitor, point, i32::MIN), View::whole(monitor));
+            }
+        }
+    }
+
+    #[test]
+    fn a_zoomed_view_never_leaves_the_monitor() {
+        let view = View::whole(LEFT).zoomed(LEFT, (-1000, 500), 3);
+        assert_eq!(view.zoom, 4);
+        let corner = view.panned(LEFT, (-99999.0, -99999.0));
+        assert_eq!((corner.x, corner.y), (-480.0, 810.0));
+        assert_eq!(corner.pixel(LEFT, (-1, 1079)), (-1, 1079));
+        let start = view.panned(LEFT, (99999.0, 99999.0));
+        assert_eq!(start.pixel(LEFT, (-1920, 0)), (-1920, 0));
+        // Cuatro píxeles de pantalla son uno de la captura.
+        assert_eq!(start.pixel(LEFT, (-1917, 4)), (-1920, 1));
+    }
+
+    #[test]
+    fn a_tiny_region_can_be_dragged_when_zoomed() {
+        let mut drag = Drag {
+            zoom: 8,
+            ..Default::default()
+        };
+        drag.down((10, 10));
+        drag.up((12, 11), Some(MAIN));
+        assert_eq!(drag.rect, Some(Rect::between((10, 10), (12, 11))));
     }
 
     #[test]

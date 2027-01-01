@@ -12,12 +12,13 @@ mod platform;
 mod selection;
 mod settings;
 mod speller;
+mod updates;
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use frame::Frame;
-use selection::{Drag, Rect};
+use selection::{Drag, Rect, View};
 use serde::Serialize;
 use settings::After;
 use tauri::menu::{Menu, MenuItem};
@@ -41,9 +42,24 @@ struct Session {
     /// Las ventanas que había al capturar, de arriba abajo.
     windows: Vec<Rect>,
     drag: Drag,
+    /// Lo que se ve de cada monitor; al ampliar, una parte.
+    views: Vec<View>,
     started: Option<Instant>,
     capture_ms: u64,
     visible_ms: Option<u64>,
+}
+
+impl Session {
+    /// El píxel de la captura que hay bajo el ratón, y a cuánto se ve.
+    fn pointed(&self, cursor: (i32, i32)) -> ((i32, i32), i32) {
+        self.monitors
+            .iter()
+            .zip(&self.views)
+            .find(|(monitor, _)| monitor.contains(cursor))
+            .map_or((cursor, 1), |(monitor, view)| {
+                (view.pixel(*monitor, cursor), view.zoom)
+            })
+    }
 }
 
 #[derive(Default)]
@@ -95,6 +111,7 @@ struct Selection {
     pending: bool,
     /// Lo que elegiría un clic, mientras no haya región.
     hover: Option<Rect>,
+    views: Vec<View>,
 }
 
 impl Selection {
@@ -105,6 +122,7 @@ impl Selection {
             rect: drag.rect,
             dragging: drag.dragging,
             pending: drag.rect.is_some() && !drag.dragging,
+            views: session.views.clone(),
             hover: match drag.rect {
                 Some(_) => None,
                 None => selection::hovered(&session.windows, &session.monitors, cursor),
@@ -223,6 +241,7 @@ fn start_capture(app: &AppHandle) -> Result<(), String> {
         shared.session = Session {
             id,
             frame: Some(frame),
+            views: monitors.iter().copied().map(View::whole).collect(),
             monitors: monitors.clone(),
             windows,
             started: Some(started),
@@ -389,6 +408,8 @@ fn pointer(app: AppHandle, phase: &str) {
         if session.frame.is_none() {
             return;
         }
+        let (cursor, zoom) = session.pointed(cursor);
+        session.drag.zoom = zoom;
         match phase {
             "down" => session.drag.down(cursor),
             "up" => {
@@ -400,6 +421,49 @@ fn pointer(app: AppHandle, phase: &str) {
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
+}
+
+/// Cambia lo que se ve de un monitor y lo cuenta a todas las ventanas.
+fn look(app: &AppHandle, change: impl FnOnce(&[Rect], &mut [View])) {
+    let cursor = platform::cursor();
+    let message = {
+        let mut shared = lock(app);
+        let session = &mut shared.session;
+        if session.frame.is_none() {
+            return;
+        }
+        change(&session.monitors, &mut session.views);
+        let (cursor, _) = session.pointed(cursor);
+        Selection::of(session, cursor)
+    };
+    let _ = app.emit("selection", message);
+}
+
+/// Rueda del ratón: amplía o aleja alrededor del cursor; sin `steps`, lo deja entero.
+#[tauri::command]
+fn zoom(app: AppHandle, steps: Option<i32>) {
+    let cursor = platform::cursor();
+    look(&app, |monitors, views| {
+        for (monitor, view) in monitors.iter().zip(views) {
+            match steps {
+                None => *view = View::whole(*monitor),
+                Some(steps) if monitor.contains(cursor) => {
+                    *view = view.zoomed(*monitor, cursor, steps);
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Mueve la imagen ampliada del monitor `index`, en píxeles de pantalla.
+#[tauri::command]
+fn pan(app: AppHandle, index: usize, dx: f64, dy: f64) {
+    look(&app, |monitors, views| {
+        if let (Some(monitor), Some(view)) = (monitors.get(index), views.get_mut(index)) {
+            *view = view.panned(*monitor, (dx, dy));
+        }
+    });
 }
 
 /// Elegir con el teclado: `monitor`, `all`, `repeat` o `none` (soltar la región).
@@ -425,6 +489,7 @@ fn choose(app: AppHandle, what: &str) {
             return;
         }
         session.drag.select(rect);
+        let (cursor, _) = session.pointed(cursor);
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
@@ -449,10 +514,13 @@ fn arrow(app: AppHandle, dx: i32, dy: i32, resize: bool) {
                 session.drag.select(Some(next));
             }
             None => {
-                cursor = (cursor.0 + dx, cursor.1 + dy);
+                // Un paso es un píxel de la captura, también ampliada.
+                let (_, zoom) = session.pointed(cursor);
+                cursor = (cursor.0 + dx * zoom, cursor.1 + dy * zoom);
                 platform::set_cursor(cursor);
             }
         }
+        let (cursor, _) = session.pointed(cursor);
         Selection::of(session, cursor)
     };
     let _ = app.emit("selection", message);
@@ -461,11 +529,12 @@ fn arrow(app: AppHandle, dx: i32, dy: i32, resize: bool) {
 /// Copia el color que hay bajo el cursor y cierra.
 #[tauri::command]
 async fn pick_color(app: AppHandle) {
-    let color = lock(&app)
-        .session
-        .frame
-        .as_ref()
-        .and_then(|frame| frame.color_at(platform::cursor()));
+    let color = {
+        let shared = lock(&app);
+        let (pixel, _) = shared.session.pointed(platform::cursor());
+        let frame = shared.session.frame.as_ref();
+        frame.and_then(|frame| frame.color_at(pixel))
+    };
     let Some(color) = color else { return };
     close(&app);
     let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(color));
@@ -806,6 +875,7 @@ struct SettingsView {
     correct_hotkey: String,
     quick_hotkey: String,
     dictionary: Vec<String>,
+    updates: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -820,6 +890,7 @@ struct Change {
     correct_hotkey: Option<String>,
     quick_hotkey: Option<String>,
     forget_word: Option<String>,
+    updates: Option<bool>,
     #[serde(default)]
     default_dir: bool,
 }
@@ -838,6 +909,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         correct_hotkey: current.correct_hotkey,
         quick_hotkey: current.quick_hotkey,
         dictionary: current.dictionary,
+        updates: current.updates,
     })
 }
 
@@ -954,6 +1026,9 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
         update(&app, |s| s.island = wanted)?;
         island::set_enabled(&app, wanted);
     }
+    if let Some(wanted) = change.updates {
+        update(&app, |s| s.updates = wanted)?;
+    }
     if let Some(after) = change.after_capture {
         update(&app, |s| s.after_capture = after)?;
     }
@@ -985,6 +1060,7 @@ async fn settings_pick_folder(app: AppHandle) -> Result<SettingsView, String> {
 #[tauri::command]
 async fn text_engine(
     app: AppHandle,
+    webview: tauri::Webview,
     request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
     let json = request
@@ -994,6 +1070,13 @@ async fn text_engine(
         .ok_or("Falta la petición")?;
     let mut json: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     cloud::attach(&app, &mut json);
+    // Con el cuerpo binario, el canal de los avances viaja en una cabecera.
+    let progress: Option<tauri::ipc::Channel<tauri::ipc::Response>> = request
+        .headers()
+        .get("progress")
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .map(|id: tauri::ipc::JavaScriptChannelId| id.channel_on(webview));
+    json["progress"] = progress.is_some().into();
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
         return Err("La imagen no llegó como datos binarios".into());
     };
@@ -1002,19 +1085,31 @@ async fn text_engine(
     tauri::async_runtime::spawn_blocking(move || {
         let answer = app
             .state::<engine::Shared>()
-            .ask(json, &data)
+            .ask(json, &data, &|message| {
+                if let Some(channel) = &progress {
+                    let _ = channel.send(tauri::ipc::Response::new(engine::pack(&message)));
+                }
+            })
             .inspect_err(|error| log::write(&format!("motor ({order}): {error}")))?;
         if answer.json["ok"] != true {
             let error = answer.json["error"]
                 .as_str()
                 .unwrap_or("Falló el motor de texto");
-            log::write(&format!("motor ({order}): {error}"));
+            if answer.json["stopped"] != true {
+                log::write(&format!("motor ({order}): {error}"));
+            }
             return Err(error.to_owned());
         }
         Ok(tauri::ipc::Response::new(engine::pack(&answer)))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Corta una petición a `text_engine`, por el `id` que llevaba.
+#[tauri::command]
+async fn text_cancel(app: AppHandle, id: String) {
+    app.state::<engine::Shared>().cancel(&id);
 }
 
 /// `shot://<id>/<monitor>` es el fondo del overlay; `shot://full/<id>` y
@@ -1121,11 +1216,13 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
         .manage(engine::Shared::default())
         .manage(extras::Shared::default())
         .manage(speller::Shared::default())
         .manage(island::Shared::default())
+        .manage(updates::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -1139,6 +1236,8 @@ fn main() {
             ready,
             painted,
             pointer,
+            zoom,
+            pan,
             choose,
             arrow,
             pick_color,
@@ -1160,6 +1259,7 @@ fn main() {
             history_image_save,
             export,
             text_engine,
+            text_cancel,
             cloud::cloud_get,
             cloud::cloud_set,
             cloud::cloud_reset_usage,
@@ -1180,7 +1280,10 @@ fn main() {
             speller::speller_close,
             speller::speller_learn,
             extras::open_link,
-            extras::lens
+            extras::lens,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install
         ])
         .setup(|app| {
             let handle = app.handle();
@@ -1213,18 +1316,27 @@ fn main() {
             }
             island::listen(handle.clone());
             island::set_enabled(handle, with_island);
-            if !std::env::args().any(|arg| arg == HIDDEN) {
+            // Instalada en otra carpeta, el arranque con Windows apuntaría a la de antes.
+            if updates::installed() && platform::starts_with_system(HIDDEN) {
+                if let Err(error) = platform::set_start_with_system(HIDDEN, true) {
+                    log::write(&error);
+                }
+            }
+            // Recién actualizada se enseña: se pidió desde su ventana.
+            let updated = updates::note_version(handle);
+            if updated || !std::env::args().any(|arg| arg == HIDDEN) {
                 show_main(handle);
             }
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let later = MenuItem::with_id(app, "later", "Capturar en 5 s", true, None::<&str>)?;
             let fix = MenuItem::with_id(app, "fix", "Corregir texto", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &later, &fix, &quit])?;
             let mut tray = TrayIconBuilder::new()
-                .tooltip("QuickSnap (prototipo)")
-                .menu(&Menu::with_items(app, &[&open, &later, &fix, &quit])?)
+                .tooltip("QuickSnap")
+                .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main(app),
+                    "open" | "update" => show_main(app),
                     "later" => extras::start_timer(app),
                     "fix" => {
                         let app = app.clone();
@@ -1237,6 +1349,8 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            app.manage(updates::Tray(menu));
+            updates::watch(handle.clone());
             // Los overlays se crean ya, ocultos: abrirlos luego es inmediato.
             prepare(handle, &monitors(handle)?)?;
             let app = handle.clone();

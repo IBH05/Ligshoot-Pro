@@ -244,7 +244,7 @@ try {
 
   // --- traductor sin internet --------------------------------------------
   const panel = main.locator(".offline");
-  await main.getByRole("button", { name: "Sin internet…" }).click();
+  await main.getByRole("button", { name: "Traductor…" }).click();
   await panel.locator("div").first().waitFor({ timeout: 30000 });
   const spanish = panel.locator("div").filter({ hasText: "Inglés → español" });
   if (await spanish.getByRole("button").count()) {
@@ -258,7 +258,7 @@ try {
   if (await spanish.getByText("Descargado").count()) {
     check(true, "el modelo se descarga y pasa la verificación");
     await panel.getByRole("checkbox").check();
-    await main.getByRole("button", { name: "Sin internet…" }).click();
+    await main.getByRole("button", { name: "Traductor…" }).click();
     await main.getByRole("button", { name: /Volver/ }).click();
     target = await open(TEXT, "The weather is very nice today|and the garden looks beautiful");
     system("hotkey");
@@ -266,6 +266,16 @@ try {
     await sleep(600);
     system("drag", { X: TEXT.X, Y: TEXT.Y, X2: TEXT.X + TEXT.X2 - 1, Y2: TEXT.Y + TEXT.Y2 - 1 });
     await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+    // Ya se ha leído texto hoy: la zona se va leyendo sola mientras se decide.
+    await sleep(2500);
+    system("clear");
+    const asked = Date.now();
+    await overlay.keyboard.press("t");
+    await overlay.getByText("Texto copiado").waitFor({ timeout: 30000 });
+    const took = Date.now() - asked;
+    const ahead = system("clipboardtext");
+    check(/weather/i.test(ahead), `lee una zona ya marcada en ${took} ms: ${ahead.replace(/\s+/g, " ")}`);
+    await overlay.keyboard.press("Escape");
     system("enter");
     await until("la cuarta captura", async () => (await state()).reports.length === 4);
     target.kill();
@@ -280,6 +290,76 @@ try {
     await main.keyboard.press("Control+c");
     const local = await until("la traducción local", async () => system("clipboardtext"), 5000);
     check(/jard[ií]n|tiempo|hoy/i.test(local), `traduce sin internet: ${local.replace(/\s+/g, " ")}`);
+    // Con muchos párrafos, los primeros llegan antes que el resultado.
+    const parts = await main.evaluate(async () => {
+      const page = document.createElement("canvas");
+      [page.width, page.height] = [1200, 1500];
+      const context = page.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1200, 1500);
+      context.fillStyle = "#000";
+      context.font = "22px Arial";
+      const things = ["garden", "kitchen", "window", "station", "library", "market"];
+      for (let i = 0; i < 24; i++) context.fillText(`The ${things[i % 6]} number ${i + 1} is closed today because the workers are still painting the walls`,
+        40, 50 + i * 60);
+      const one = context.getImageData(0, 0, 1200, 1500).data;
+      const both = new Uint8Array(one.length * 2);
+      both.set(one);
+      both.set(one, one.length);
+      const tauri = window.__TAURI_INTERNALS__;
+      const read = (buffer) => JSON.parse(new TextDecoder().decode(
+        new Uint8Array(buffer, 4, new DataView(buffer).getUint32(0, true))));
+      const seen = [];
+      const id = tauri.transformCallback(({ message }) => message && seen.push(read(message)));
+      const answer = read(await tauri.invoke("text_engine", both, { headers: {
+        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, width: 1200, height: 1500 }),
+        progress: `__CHANNEL__:${id}`,
+      } }));
+      return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
+    });
+    // Cancelar al llegar los primeros: el motor no se cierra y atiende lo siguiente.
+    // Con párrafos largos: si son cortos, acaba antes de que llegue el aviso.
+    const cut = await main.evaluate(async () => {
+      const tauri = window.__TAURI_INTERNALS__;
+      const [width, height] = [1700, 2000];
+      const page = document.createElement("canvas");
+      [page.width, page.height] = [width, height];
+      const context = page.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, width, height);
+      context.fillStyle = "#000";
+      context.font = "18px Arial";
+      const things = ["garden", "kitchen", "window", "station", "library", "market"];
+      for (let i = 0; i < 40; i++) {
+        const thing = `${things[i % 6]} number ${i + 1}`;
+        context.fillText(`The old ${thing} was closed for several months because the roof was damaged by the storm. `
+          + "The workers finished the repairs last week and everybody in the town was very happy about it.", 40, 40 + i * 49);
+      }
+      const one = context.getImageData(0, 0, width, height).data;
+      const both = new Uint8Array(one.length * 2);
+      both.set(one);
+      both.set(one, one.length);
+      const id = crypto.randomUUID();
+      const begun = Date.now();
+      let asked = 0;
+      const channel = tauri.transformCallback(() => {
+        if (asked) return;
+        asked = Date.now();
+        void tauri.invoke("text_cancel", { id });
+      });
+      const error = await tauri.invoke("text_engine", both, { headers: {
+        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, id, width, height }),
+        progress: `__CHANNEL__:${channel}`,
+      } }).then(() => "terminó", String);
+      const ended = Date.now();
+      const next = await tauri.invoke("text_engine", new Uint8Array(0), { headers: {
+        request: JSON.stringify({ cmd: "ping", id: crypto.randomUUID() }),
+      } }).then(() => "responde", String);
+      return { error, first: asked - begun, ms: ended - asked, next, after: Date.now() - ended };
+    });
+    check(cut.error === "Cancelado" && cut.next === "responde",
+      `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms (el primer avance, a los ${cut.first}); después ${cut.next} en ${cut.after} ms`);
+    check(parseInt(parts.seen[0]) < 24 && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
   }
@@ -696,6 +776,27 @@ try {
     loose.evaluate((c) => c.width === 300 && c.getContext("2d").getImageData(5, 5, 1, 1).data[0] === 255));
   await main.getByRole("button", { name: /Volver/ }).click();
   check((await main.locator(".history li").count()) === stored, "sin historial no se guarda, pero se puede editar");
+
+  // --- zoom con la rueda: lo elegido ampliado también es exacto ----------
+  target = await open(RED);
+  system("hotkey", { Text: "17,18,75" });
+  await until("la selección para ampliar", shown);
+  await sleep(600);
+  const badge = overlay.locator(".zoom");
+  // Sobre la esquina de la ventana roja, que se queda donde está.
+  system("wheel", { X: RED.X, Y: RED.Y, X2: 3 });
+  await until("el zoom", async () => (await badge.count()) && /^4×/.test(await badge.innerText()), 5000);
+  desktop("9-zoom");
+  // A 4 aumentos, del píxel 100 al 149 y del 100 al 119 de la captura.
+  system("drag", { X: RED.X, Y: RED.Y, X2: RED.X + 195, Y2: RED.Y + 75 });
+  await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+  system("clear");
+  system("enter");
+  await until("la captura ampliada", async () => (await state()).reports.length === captures + 2);
+  target.kill();
+  const near = JSON.parse(system("clipboard"));
+  check(near.width === 50 && near.height === 20 && near.red === 1000,
+    `con zoom, la región es exacta: ${near.width}×${near.height}, ${near.red} rojos`);
 
   // Los ajustes siguen tras reiniciar, y con --oculto no aparece la ventana.
   await browser.close().catch(() => undefined);

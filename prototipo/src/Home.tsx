@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { History } from "./History";
 import { Settings } from "./Settings";
+import { UpdateBanner } from "./Updates";
 import type { Entry, State } from "./types";
 
 function median(values: number[]) {
@@ -35,16 +36,15 @@ export function Home() {
   useEffect(() => {
     const refresh = () => void invoke<State>("state").then(setState);
     // El historial solo cambia cuando la app avisa: no hace falta releerlo cada vez.
-    const reload = () => void invoke<Entry[]>("history_list").then((list) => {
-      setEntries(list);
-      setVersion((v) => v + 1);
-    });
-    refresh();
+    // Todo a la vez: con lo viejo se pediría la imagen de una captura que ya no está.
+    const reload = () => void Promise.all([invoke<State>("state"), invoke<Entry[]>("history_list")])
+      .then(([next, list]) => {
+        setState(next);
+        setEntries(list);
+        setVersion((v) => v + 1);
+      });
     reload();
-    const unlisten = listen("changed", () => {
-      refresh();
-      reload();
-    });
+    const unlisten = listen("changed", reload);
     // «Ajustes» en el menú de la isla.
     const settings = listen("open-settings", () => {
       setEditing(null);
@@ -93,6 +93,7 @@ export function Home() {
           </button>
         </span>
       </header>
+      <UpdateBanner />
       {state.hotkeyError && <p className="warning">{state.hotkeyError}</p>}
 
       <section className="stats">

@@ -4,11 +4,12 @@ Dibuja páginas como las de una pantalla (tamaños pequeños, tema claro y
 oscuro, poco contraste, JPEG), las lee y compara letra a letra.
 
     python tools/ocr_bench.py                    # todos los modelos
-    python tools/ocr_bench.py --model v5-latin   # uno (así mide bien la memoria)
+    python tools/ocr_bench.py --model v6-tiny   # uno (así mide bien la memoria)
 """
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -56,6 +57,12 @@ TEXTS = {
         "ERROR 0x80070057: invalid_parameter (O0 l1 I|)",
         "git commit -m \"fix: null check\" && git push",
     ],
+    "ruso y ucraniano": [
+        "Не удалось подключиться к серверу.",
+        "Настройки сохранены, перезапустите программу.",
+        "Введіть пароль, щоб продовжити.",
+        "Прошивка и драйверы для модуля",
+    ],
 }
 # (nombre, tamaño en px, texto, fondo, JPEG)
 STYLES = [
@@ -69,10 +76,13 @@ STYLES = [
 ]
 FONTS = [("segoeui.ttf", "DejaVuSans.ttf"), ("arial.ttf", "DejaVuSans.ttf"),
          ("consola.ttf", "DejaVuSansMono.ttf")]
-# nombre -> (versión, idioma, tamaño, lado máximo al buscar el texto)
+# nombre -> (tamaño, a 8 bits, renglones a la vez; None: los que use la app;
+# 0: por tandas, como viene en RapidOCR)
 MODELS = {
-    "v6-small": ("PPOCRV6", "CH", "SMALL", 1280),    # el actual
-    "v5-latin": ("PPOCRV5", "LATIN", "MOBILE", 1280),
+    "el actual": ("SMALL", True, None),
+    "sin 8 bits": ("SMALL", False, None),
+    "por tandas": ("SMALL", False, 0),
+    "v6-tiny": ("TINY", False, None),
 }
 
 
@@ -139,7 +149,6 @@ def peak_memory():
     """MB máximos que ha ocupado este proceso."""
     if sys.platform == "win32":
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "motor"))
-        import os
         import ctypes
         from medir import Counters
         counters = Counters(cb=ctypes.sizeof(Counters))
@@ -153,17 +162,33 @@ def peak_memory():
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
 
 
+def full_screen():
+    """1920×1080 sin un hueco libre: unos 140 textos."""
+    lines = [line for block in TEXTS.values() for line in block if not ocr_engine._mostly_cyrillic(line)]
+    image = Image.new("L", (1920, 1080), 250)
+    draw, face = ImageDraw.Draw(image), font(FONTS[0], 14)
+    spots = [(x, y) for y in range(20, 1052, 30) for x in range(20, 1556, 392)]
+    for index, spot in enumerate(spots):
+        draw.text(spot, lines[index % len(lines)], font=face, fill=20)
+    return cv2.cvtColor(np.array(image), cv2.COLOR_GRAY2BGR), len(spots)
+
+
 def measure(model):
-    version, language, size, side = MODELS[model]
-    from rapidocr import LangRec, ModelType, OCRVersion
-    overrides = {"Det.limit_side_len": side, "Rec.lang_type": LangRec[language]}
-    for stage in ("Det", "Rec"):
-        overrides[f"{stage}.ocr_version"] = OCRVersion[version]
-        overrides[f"{stage}.model_type"] = ModelType[size]
+    size, light, at_once = MODELS[model]
+    os.environ["QUICKSNAP_OCR_FULL"] = "" if light else "1"
+    from rapidocr import ModelType, RapidOCR
+    from core import line_reader
+    overrides = {f"{stage}.model_type": ModelType[size] for stage in ("Det", "Rec")}
+    if at_once:
+        line_reader.MAX_STREAMS = at_once
     try:
-        ocr_engine._rapid = ocr_engine._build("openvino", overrides)
+        engine = ocr_engine._build("openvino", overrides)
     except ImportError:
-        ocr_engine._rapid = ocr_engine._build("onnxruntime", overrides)
+        engine = ocr_engine._build("onnxruntime", overrides)
+    if at_once == 0:
+        engine.text_rec = None
+        engine.text_rec = RapidOCR._load_rec_model(engine)
+    ocr_engine._rapid, ocr_engine.backend = engine, "openvino"
     samples = list(pages()) + list(screens())
     ocr_engine._rapid_lines(samples[0][3])          # la primera carga, aparte
     groups, errors, seconds, examples = {}, {}, [], []
@@ -189,8 +214,14 @@ def measure(model):
                 if best != normal(line):
                     examples.append(f"[{style}] {line!r} -> {best!r}")
                     break
+    full, count = full_screen()
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        ocr_engine._rapid_lines(full, [])
+        times.append(time.perf_counter() - start)
     return {
-        "model": model,
+        "model": model, "full": round(min(times), 2), "count": count,
         "accuracy": {k: round(100 * (1 - w / n), 2) for k, (w, n) in groups.items()},
         "seconds": round(sum(seconds) / len(seconds), 3),
         "memory": peak_memory(),
@@ -205,6 +236,8 @@ def report(results):
     for key in keys:
         print(f"{key:<30}" + "".join(f"{r['accuracy'][key]:>12.2f}" for r in results))
     print(f"{'segundos por imagen':<30}" + "".join(f"{r['seconds']:>12.3f}" for r in results))
+    print(f"{'pantalla llena (segundos)':<30}" + "".join(f"{r['full']:>12.2f}" for r in results)
+          + f"   {results[0]['count']} textos")
     print(f"{'memoria máxima (MB)':<30}" + "".join(f"{r['memory']:>12}" for r in results))
     for result in results:
         print(f"\n{result['model']}: signos perdidos {result['lost']}")
@@ -233,6 +266,7 @@ def main():
         results.append(json.loads(run.stdout.splitlines()[-1]))
     if not results:
         raise SystemExit(1)
+    print(f"procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}, {os.cpu_count()} hilos")
     report(results)
 
 

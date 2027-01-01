@@ -165,7 +165,8 @@ class TestLocalModel(unittest.TestCase):
 
         class Model:
             def translate_batch(self, batch, **_options):
-                return [mock.Mock(hypotheses=[tokens[:-1]]) for tokens in batch]
+                return [mock.Mock(result=lambda each=tokens: mock.Mock(hypotheses=[each[:-1]]))
+                        for tokens in batch]
 
         with mock.patch.object(offline_translation, "_load",
                                lambda t: (Model(), Pieces(), Pieces())):

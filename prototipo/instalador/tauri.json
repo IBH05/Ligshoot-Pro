@@ -1,0 +1,22 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "QuickSnap",
+    "homepage": "https://github.com/IBH05/Ligshoot-Pro",
+    "shortDescription": "Capturas, texto y traducción",
+    "resources": {
+      "../partes/motor/": "motor/",
+      "../partes/corrector/": "corrector/",
+      "../partes/isla.exe": "isla.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Spanish"],
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "../instalador/propio.nsh"
+      }
+    }
+  }
+}

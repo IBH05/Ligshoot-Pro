@@ -1,20 +1,26 @@
 """Pruebas de la 2.3: traducir sobre la imagen y censurar datos sensibles."""
 
 import sys
+import threading
 import time
 import unittest
+from collections import namedtuple
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 from PyQt6.QtCore import Qt  # noqa: E402
 
 from test_v22 import OverlayCase, app  # noqa: E402  (prepara también sys.path)
 
-from core import image_translation, ocr_engine, offline_translation, privacy, translator  # noqa: E402
+from core import (image_translation, line_reader, ocr_engine, offline_translation, privacy,  # noqa: E402
+                  stopping, translator)
 
+Request = namedtuple("Request", "img return_word_box")
 LINE = ("Please update your payment method", (20, 20, 250, 18))
 
 
@@ -108,15 +114,80 @@ class TestOfflineMixedLanguages(unittest.TestCase):
 
 
 class TestCyrillic(unittest.TestCase):
-    def test_lines_the_main_reader_lost_come_from_the_slavic_one(self):
-        rows = [("En diferentes", (0, 0, 90, 18), 0.99, []),
-                ("LU .", (0, 30, 200, 18), 0.84, [])]
-        others = [("En diferentes", (0, 0, 90, 18), 0.97, []),
-                  ("FLUХ и совместимых модулей.", (0, 30, 200, 18), 0.94, []),
-                  ("Прошивка ESР32", (0, 60, 200, 18), 0.99, [])]
-        self.assertEqual(
-            [row[0] for row in ocr_engine._prefer_cyrillic(rows, others)],
-            ["En diferentes", "FLUX и совместимых модулей.", "Прошивка ESP32"])
+    def review(self, main, slavic):
+        """Lo que queda, y qué renglones tuvo que releer el eslavo."""
+        asked = []
+
+        def reader(answers):
+            def read(args):
+                if answers is slavic:
+                    asked.append(list(args.img))
+                found = [answers[name] for name in args.img]
+                return SimpleNamespace(txts=[t for t, _ in found], scores=[s for _, s in found],
+                                       word_results=[None] * len(found))
+            return read
+
+        with mock.patch.object(ocr_engine, "_slavic_reader", lambda: reader(slavic)):
+            found = ocr_engine._TwoAlphabets(reader(main))(Request(list(main), False))
+        return list(found.txts), asked
+
+    def test_doubtful_and_blank_lines_come_from_the_slavic_reader(self):
+        texts, asked = self.review(
+            {"a": ("En diferentes", 0.99), "b": ("LU .", 0.84), "c": ("", 0.0),
+             "d": ("PECTOPAH", 0.97), "e": ("設定", 0.99)},
+            {"a": ("En diferentes", 0.97), "b": ("и совместимых модулей.", 0.94),
+             "c": ("Прошивка", 0.99), "d": ("РЕСТОРАН", 0.98)})
+        self.assertEqual(texts, ["En diferentes", "и совместимых модулей.", "Прошивка",
+                                 "РЕСТОРАН", "設定"])
+        self.assertEqual(asked, [["b", "c"], ["a", "d"]])
+
+    def test_without_cyrillic_only_the_doubtful_line_is_read_twice(self):
+        texts, asked = self.review(
+            {"a": ("Guardar", 0.99), "b": ("Cance1ar", 0.7)}, {"b": ("Cancelar", 0.9)})
+        self.assertEqual(texts, ["Guardar", "Cance1ar"])
+        self.assertEqual(asked, [["b"]])
+
+    def test_latin_letters_drawn_as_cyrillic_are_repaired(self):
+        self.assertEqual(ocr_engine._latin_twins("FLUХ и Прошивка ESР32"), "FLUX и Прошивка ESP32")
+
+
+class TestLineReader(unittest.TestCase):
+    def test_lines_come_back_in_order_and_cancelling_leaves_it_usable(self):
+        engine = ocr_engine._engine()
+        if ocr_engine.backend != "openvino":
+            self.skipTest("sin OpenVINO")
+        reader = getattr(engine.text_rec, "reader", engine.text_rec)
+        images = []
+        for text in ("Save", "The garden looks nice today", "Open file"):
+            image = np.full((40, 22 * len(text) + 16, 3), 255, np.uint8)
+            cv2.putText(image, text, (8, 29), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
+            images.append(image)
+        stop = threading.Event()
+        stop.set()
+        stopping.listen(stop)
+        try:
+            with self.assertRaises(stopping.Stopped):
+                reader(Request(images, False))
+        finally:
+            stopping.listen(None)
+        self.assertEqual(list(reader(Request(images, False)).txts),
+                         ["Save", "The garden looks nice today", "Open file"])
+
+    def test_the_light_model_belongs_to_the_one_rapidocr_brings(self):
+        if ocr_engine._engine() and ocr_engine.backend != "openvino":
+            self.skipTest("sin OpenVINO")
+        import openvino
+        core, settings = openvino.Core(), ocr_engine._engine().cfg.Rec
+        # Si falla, RapidOCR cambió el modelo: repetir tools/ocr_cuantizar.py.
+        self.assertIn("quicksnap_origin", line_reader._load(core, settings).get_rt_info())
+        url = line_reader._source(settings)[0]
+        with mock.patch.object(line_reader, "_source", return_value=(url, "otro")), \
+                mock.patch.object(line_reader, "_original", return_value="modelo.onnx"), \
+                mock.patch.object(openvino.Core, "read_model", autospec=True,
+                                  side_effect=openvino.Core.read_model) as read:
+            with self.assertRaises(Exception):      # noqa: B017 - el original aquí no existe
+                line_reader._load(core, settings)
+            self.assertEqual(read.call_args.args[1], "modelo.onnx")
 
 
 class TestPrivacy(unittest.TestCase):

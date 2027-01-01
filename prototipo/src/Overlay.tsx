@@ -1,7 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { colorFor, COLORS, finish, lensRegion, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
+import { colorFor, COLORS, finish, lensRegion, readAhead, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
+import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
@@ -18,6 +19,7 @@ type Quick = "read" | "translate" | "lens";
 
 const LOUPE_PIXELS = 15;
 const LOUPE_SIZE = 135;
+const AHEAD_MS = 200; // la región aún se puede estar ajustando
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
@@ -30,6 +32,9 @@ export function Overlay({ index }: { index: number }) {
   const pressed = useRef(false);
   const pending = useRef(false);
   const queued = useRef(false);
+  const panning = useRef(false);
+  const grabbed = useRef<Point>([0, 0]);
+  const wheel = useRef({ sum: 0, at: 0 });
   const layer = useRef<HTMLCanvasElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -40,10 +45,16 @@ export function Overlay({ index }: { index: number }) {
   const [problem, setProblem] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState("");
+  // La traducción a medias, mientras llegan los párrafos.
+  const [partial, setPartial] = useState<HTMLCanvasElement | null>(null);
+  const [language, setLanguage] = useState(savedLanguage);
+  const [menu, setMenu] = useState(false);
+  // Lo que está en marcha, para poder cortarlo.
+  const work = useRef<{ what: Quick; stop: AbortController } | null>(null);
   // Cada petición lleva su número: si la región cambia, la respuesta se descarta.
   const turn = useRef(0);
   // Lo que las teclas necesitan saber, siempre al día.
-  const now = useRef({ items, tool, rect: null as Rect | null, result, busy });
+  const now = useRef({ items, tool, rect: null as Rect | null, result, busy, language, menu });
   // El monitor como lienzo: de él salen los píxeles de lo que se dibuja.
   const base = useRef<HTMLCanvasElement | null>(null);
 
@@ -52,9 +63,14 @@ export function Overlay({ index }: { index: number }) {
     if (rect && !busy) void finish(rect, items, save, pin, result?.image).catch((error) => setProblem(String(error)));
   }
 
+  /** Suelta lo leído o traducido y corta lo que esté en marcha. */
   function forget() {
     turn.current++;
+    work.current?.stop.abort();
+    work.current = null;
+    setMenu(false);
     setResult(null);
+    setPartial(null);
     setBusy("");
   }
 
@@ -65,32 +81,74 @@ export function Overlay({ index }: { index: number }) {
     );
   }
 
+  /** Elegir idioma traduce, aunque ya haya una traducción a la vista o en marcha. */
+  function speak(code: string) {
+    setMenu(false);
+    setLanguage(code);
+    saveLanguage(code);
+    if (work.current && work.current.what !== "translate") return;
+    forget();
+    now.current = { ...now.current, language: code, result: null, busy: "" };
+    void quick("translate");
+  }
+
+  // Hay una ventana por monitor: basta con que lo pida una.
+  const ahead = index === 0 && selection?.pending && !selection.dragging && selection.rect;
+  const aheadKey = ahead ? [ahead.x, ahead.y, ahead.width, ahead.height].join() : "";
+  useEffect(() => {
+    if (!ahead) return;
+    const stop = new AbortController();
+    const timer = setTimeout(() => {
+      if (now.current.busy) return;
+      void readAhead(ahead, now.current.items, now.current.language, localStorage.getItem("offline") === "1", stop.signal)
+        .catch(() => undefined);    // si falla, ya se dirá al pedirlo de verdad
+    }, AHEAD_MS);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [aheadKey]);
+
   async function quick(what: Quick) {
-    const { items, rect, result, busy } = now.current;
+    const { items, rect, result, busy, language } = now.current;
     if (!rect || busy) return;
     const mine = ++turn.current;
     const offline = localStorage.getItem("offline") === "1";
     setProblem("");
-    setBusy(what === "read" ? "Leyendo el texto…" : what === "translate" ? "Traduciendo al español…" : "Abriendo Google Lens…");
+    const stop = new AbortController();
+    const { signal } = stop;
+    work.current = { what, stop };
+    const translating = `Traduciendo al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()}…`;
+    setMenu(false);
+    setBusy(what === "read" ? "Leyendo el texto… · Esc cancela"
+      : what === "translate" ? `${translating} · Esc cancela` : "Abriendo Google Lens…");
     now.current.busy = what; // una tecla repetida no lo pide dos veces
     try {
       if (what === "lens") {
         await lensRegion(rect, items, result?.image);
         if (mine === turn.current) void invoke("cancel");
       } else if (what === "read") {
-        const found = await readRegion(rect, items, offline);
+        const found = await readRegion(rect, items, offline, signal);
         if (mine !== turn.current) return;
         if (!found.text) return setProblem("No se detectó texto");
         await navigator.clipboard.writeText(found.text);
         setResult({ text: found.text, notice: found.notice || "Texto copiado" });
       } else {
-        const found = await translateRegion(rect, items, offline);
+        const found = await translateRegion(rect, items, language, offline, ({ image, done, total }) => {
+          if (mine !== turn.current) return;
+          setPartial(image);
+          setBusy(`${translating} ${done} de ${total} · Esc cancela`);
+        }, signal);
         if (mine === turn.current) setResult(found);
       }
     } catch (error) {
       if (mine === turn.current) setProblem(String(error));
     } finally {
-      if (mine === turn.current) setBusy("");
+      if (mine === turn.current) {
+        work.current = null;
+        setBusy("");
+        setPartial(null);
+      }
     }
   }
 
@@ -149,7 +207,8 @@ export function Overlay({ index }: { index: number }) {
         void invoke("arrow", { dx: step[0] * far, dy: step[1] * far, resize: event.shiftKey });
       } else if (event.key === "Escape") {
         // Un paso cada vez: deja la herramienta, suelta la región y cierra.
-        if (now.current.result || now.current.busy) forget();
+        if (now.current.menu) setMenu(false);
+        else if (now.current.result || now.current.busy) forget();
         else if (now.current.tool) setTool(null);
         else void (pending.current ? invoke("choose", { what: "none" }) : invoke("cancel"));
       } else if (event.key === "Enter") {
@@ -159,6 +218,9 @@ export function Overlay({ index }: { index: number }) {
         event.preventDefault();
         if (pending.current) done(true, false);
       } else if (!event.ctrlKey && !event.altKey) {
+        if (letter === "0") void invoke("zoom", { steps: null });
+        if (letter === "+") void invoke("zoom", { steps: 1 });
+        if (letter === "-") void invoke("zoom", { steps: -1 });
         if (letter === "a") void invoke("choose", { what: "all" });
         if (letter === "r") void invoke("choose", { what: "repeat" });
         if (letter === "c") void invoke("pick_color");
@@ -198,13 +260,24 @@ export function Overlay({ index }: { index: number }) {
     });
   }
 
+  /** Una muesca, un nivel; los paneles táctiles mandan muchos avisos pequeños. */
+  function turnWheel(event: React.WheelEvent) {
+    const state = wheel.current;
+    state.sum = Math.sign(event.deltaY) === Math.sign(state.sum) ? state.sum + event.deltaY : event.deltaY;
+    if (Math.abs(state.sum) < 30 || event.timeStamp - state.at < 40) return;
+    void invoke("zoom", { steps: state.sum < 0 ? 1 : -1 });
+    wheel.current = { sum: 0, at: event.timeStamp };
+  }
+
   const monitor = shot?.monitors[index];
-  // Píxel físico -> píxel CSS de esta ventana.
-  const sx = monitor ? innerWidth / monitor.width : 1;
-  const sy = monitor ? innerHeight / monitor.height : 1;
+  const view = selection?.views?.[index] ?? { zoom: 1, x: monitor?.x ?? 0, y: monitor?.y ?? 0 };
+  const { zoom } = view;
+  // Píxel físico -> píxel CSS de esta ventana, con lo ampliado.
+  const sx = monitor ? (innerWidth / monitor.width) * zoom : 1;
+  const sy = monitor ? (innerHeight / monitor.height) * zoom : 1;
   const local = (rect: Rect) => ({
-    left: (rect.x - monitor!.x) * sx,
-    top: (rect.y - monitor!.y) * sy,
+    left: (rect.x - view.x) * sx,
+    top: (rect.y - view.y) * sy,
     width: rect.width * sx,
     height: rect.height * sy,
   });
@@ -217,7 +290,8 @@ export function Overlay({ index }: { index: number }) {
     cursor[0] < monitor.x + monitor.width &&
     cursor[1] >= monitor.y &&
     cursor[1] < monitor.y + monitor.height;
-  const showLoupe = here && !selection.pending;
+  // Ampliado, los píxeles ya se ven sin lupa.
+  const showLoupe = here && !selection.pending && zoom < 4;
 
   useEffect(() => {
     const canvas = loupe.current;
@@ -241,7 +315,7 @@ export function Overlay({ index }: { index: number }) {
   });
 
   pending.current = !!selection?.pending;
-  now.current = { items, tool, rect: selection?.pending ? selection.rect : null, result, busy };
+  now.current = { items, tool, rect: selection?.pending ? selection.rect : null, result, busy, language, menu };
 
   // La parte de la región que cae en este monitor, en sus píxeles.
   const region = selection?.rect;
@@ -252,7 +326,7 @@ export function Overlay({ index }: { index: number }) {
     height: Math.min(monitor.height, region.y + region.height - monitor.y) - Math.max(0, region.y - monitor.y),
   };
   const all = drawing ? [...items, drawing] : items;
-  const translated = result?.image;
+  const translated = result?.image ?? partial;
   const paintable = !!part && part.width > 0 && part.height > 0 && (all.length > 0 || !!translated);
 
   // Si la región se mueve o cambia de tamaño, lo leído ya no le corresponde.
@@ -290,14 +364,14 @@ export function Overlay({ index }: { index: number }) {
   function spot(event: React.PointerEvent): Point {
     const clamp = (value: number, min: number, size: number) => Math.max(min, Math.min(min + size, value));
     return [
-      clamp(Math.round(monitor!.x + event.clientX / sx), region!.x, region!.width),
-      clamp(Math.round(monitor!.y + event.clientY / sy), region!.y, region!.height),
+      clamp(Math.round(view.x + event.clientX / sx), region!.x, region!.width),
+      clamp(Math.round(view.y + event.clientY / sy), region!.y, region!.height),
     ];
   }
 
   function draw(event: React.PointerEvent) {
     const [x, y] = spot(event);
-    const inside = x === Math.round(monitor!.x + event.clientX / sx) && y === Math.round(monitor!.y + event.clientY / sy);
+    const inside = x === Math.round(view.x + event.clientX / sx) && y === Math.round(view.y + event.clientY / sy);
     if (!inside) return; // fuera de la región no se dibuja ni se pierde lo hecho
     const item: Item = {
       id: Math.max(0, ...items.map((i) => i.id)) + 1,
@@ -314,7 +388,7 @@ export function Overlay({ index }: { index: number }) {
 
   const rect = selection?.rect ?? selection?.hover;
   const box = rect ? local(rect) : null;
-  const point = here ? [(cursor[0] - monitor.x) * sx, (cursor[1] - monitor.y) * sy] : null;
+  const point = here ? [(cursor[0] - view.x) * sx, (cursor[1] - view.y) * sy] : null;
   // La barra va en la ventana donde termina la región.
   const bar =
     selection?.pending &&
@@ -332,14 +406,28 @@ export function Overlay({ index }: { index: number }) {
         void invoke("cancel");
       }}
       onPointerDown={(event) => {
+        if (event.button === 1 && zoom > 1) {
+          panning.current = true;
+          grabbed.current = [event.clientX, event.clientY];
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
         if (event.button !== 0) return;
+        if (menu) return setMenu(false);
         if (tool && selection?.pending) return draw(event);
         if (items.length || result || busy) return; // así, la región solo se suelta con Esc
         pressed.current = true;
         event.currentTarget.setPointerCapture(event.pointerId);
         void invoke("pointer", { phase: "down" });
       }}
+      onWheel={turnWheel}
       onPointerMove={(event) => {
+        if (panning.current) {
+          const last = grabbed.current;
+          grabbed.current = [event.clientX, event.clientY];
+          return void invoke("pan", {
+            index, dx: ((event.clientX - last[0]) / sx) * zoom, dy: ((event.clientY - last[1]) / sy) * zoom,
+          });
+        }
         if (!drawing) return move();
         const point = spot(event);
         setDrawing({
@@ -348,6 +436,7 @@ export function Overlay({ index }: { index: number }) {
         });
       }}
       onPointerUp={(event) => {
+        panning.current = false;
         if (drawing) {
           setDrawing(null);
           const box = bounds(drawing);
@@ -365,12 +454,22 @@ export function Overlay({ index }: { index: number }) {
         className="shot"
         src={convertFileSrc(`${shot.id}/${index}`, "shot")}
         onLoad={() => void ready()}
+        style={zoom > 1 ? {
+          transform: `translate(${(monitor.x - view.x) * sx}px, ${(monitor.y - view.y) * sy}px) scale(${zoom})`,
+          transformOrigin: "0 0", imageRendering: "pixelated",
+        } : undefined}
         draggable={false}
         alt=""
       />
       {box ? (
-        <div className={selection!.rect ? "selection" : "selection hover"} style={box}>
-          <span className="size">
+        <div className={selection!.rect ? "selection" : "selection hover"}
+          // Ampliada, la región puede quedar lejos: la sombra crece con ella.
+          style={zoom > 1 ? { ...box, boxShadow: `0 0 0 ${100 * (zoom + 1)}vmax #06080e7d` } : box}
+        >
+          <span
+            className="size"
+            style={zoom > 1 ? { left: Math.max(0, 8 - box.left), bottom: "auto", top: Math.max(8, box.top - 34) - box.top } : undefined}
+          >
             {rect!.width} × {rect!.height}
           </span>
         </div>
@@ -383,7 +482,10 @@ export function Overlay({ index }: { index: number }) {
           className="drawn"
           width={part!.width}
           height={part!.height}
-          style={{ left: part!.x * sx, top: part!.y * sy, width: part!.width * sx, height: part!.height * sy }}
+          style={{
+            ...local({ ...part!, x: part!.x + monitor.x, y: part!.y + monitor.y }),
+            imageRendering: zoom > 1 ? "pixelated" : undefined,
+          }}
         />
       )}
       {showLoupe && point && (
@@ -407,7 +509,8 @@ export function Overlay({ index }: { index: number }) {
           className="toolbar"
           style={{
             left: Math.max(8, Math.min(box.left + box.width - width, innerWidth - width - 8)),
-            top: box.top + box.height + 66 > innerHeight ? box.top + box.height - 58 : box.top + box.height + 10,
+            top: Math.max(8, box.top + box.height + 66 > innerHeight
+              ? Math.min(box.top + box.height, innerHeight) - 58 : box.top + box.height + 10),
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
@@ -444,10 +547,30 @@ export function Overlay({ index }: { index: number }) {
           <button
             onClick={() => (translated ? forget() : void quick("translate"))}
             disabled={!!busy}
-            title="Traducir al español (Ctrl+Z)"
+            title={`Traducir al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()} (Ctrl+Z)`}
           >
             {translated ? "Original" : "Traducir"}
           </button>
+          <span className="language">
+            <button
+              aria-haspopup="menu" aria-expanded={menu} aria-label="Idioma de la traducción"
+              title="Idioma de la traducción" onClick={() => setMenu(!menu)}
+            >
+              {language.toUpperCase()} ▾
+            </button>
+            {menu && (
+              <span role="menu" className={box.top + box.height + 290 > innerHeight ? "up" : ""}>
+                {LANGUAGES.map(([code, name]) => (
+                  <button
+                    key={code} role="menuitemradio" aria-checked={code === language}
+                    className={code === language ? "active" : ""} onClick={() => speak(code)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
           <button onClick={() => void quick("lens")} disabled={!!busy} title="Buscar la imagen con Google Lens (L)">
             Lens
           </button>
@@ -471,13 +594,14 @@ export function Overlay({ index }: { index: number }) {
           className="reading"
           style={
             innerWidth - box.left - box.width > 360
-              ? { left: box.left + box.width + 12, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+              ? { left: Math.max(8, box.left + box.width + 12), top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
               : box.left > 360
-                ? { left: box.left - 352, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
+                ? { left: Math.min(box.left, innerWidth) - 352, top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
                 : { right: 12, top: 56 }
           }
           onPointerDown={(event) => event.stopPropagation()}
           onContextMenu={(event) => event.stopPropagation()}
+          onWheel={(event) => event.stopPropagation()}
         >
           <header>
             <b>{result.image ? "Traducción" : "Texto leído"}</b>
@@ -488,8 +612,9 @@ export function Overlay({ index }: { index: number }) {
           {result.notice && <small>{result.notice}</small>}
         </div>
       )}
+      {zoom > 1 && <div className="zoom">{zoom}× · botón central: mover · 0: ver todo</div>}
       {!selection?.dragging && !selection?.pending && (
-        <div className="hint">Arrastra · clic: ventana · Enter monitor · A todo · R repetir · C color · Esc salir</div>
+        <div className="hint">Arrastra · clic: ventana · rueda: zoom · Enter monitor · A todo · R repetir · C color · Esc salir</div>
       )}
     </div>
   );

@@ -1,50 +1,39 @@
-import { useEffect, useState } from "react";
-import { askEngine, type Models } from "./engine";
+import { Advanced, useModels } from "./Advanced";
 
 const DIRECTIONS = [["es", "Inglés → español"], ["en", "Español → inglés"]];
 
-/** El traductor sin internet: qué hay descargado y si se usa siempre. */
+/** Los traductores de este equipo: qué hay descargado y si se usan siempre. */
 export function Offline({ always, onAlways }: { always: boolean; onAlways: (value: boolean) => void }) {
-  const [models, setModels] = useState<Models | null>(null);
-  const [failure, setFailure] = useState("");
-
-  const ask = (request: Record<string, unknown>) =>
-    askEngine<Models>(request).then(setModels, (error) => setFailure(String(error)));
-
-  // Consultar arranca el motor: por eso solo al abrir este panel.
-  useEffect(() => void ask({ cmd: "status" }), []);
-  useEffect(() => {
-    if (!models?.target) return;
-    const timer = setTimeout(() => void ask({ cmd: "status" }), 700);
-    return () => clearTimeout(timer);
-  }, [models]);
-
+  const { models, failure, ask } = useModels();
   return (
     <div className="offline">
-      <b>Traductor sin internet</b>
+      <b>Traducir en este equipo</b>
       {!models && <p>{failure || "Consultando…"}</p>}
-      {models && !models.supported && <p>Este equipo no puede usarlo.</p>}
+      {models && <Advanced models={models} ask={ask} />}
+      {models && !models.supported && <p>Este equipo no puede usar los modelos rápidos.</p>}
       {models?.supported &&
         DIRECTIONS.map(([code, name]) => (
           <div key={code}>
-            <span>{name}</span>
+            <span>Rápida: {name.toLowerCase()}</span>
             {models.installed[code] ? (
               <em>Descargado</em>
             ) : models.target === code ? (
               <em>Descargando… {models.percent} %</em>
             ) : (
-              <button disabled={!!models.target} onClick={() => void ask({ cmd: "download", target: code })}>
+              <button disabled={!!models.target} onClick={() => ask({ cmd: "download", target: code })}>
                 Descargar ({models.size} MB)
               </button>
             )}
           </div>
         ))}
-      {models?.error && <p className="warning">{models.error}</p>}
+      {(models?.error || (models && failure)) && <p className="warning">{models.error || failure}</p>}
       <label>
         <input type="checkbox" checked={always} onChange={(e) => onAlways(e.target.checked)} />
         Traducir siempre sin internet (no envía el texto a Google)
       </label>
-      <small>Modelos OPUS-MT de Helsinki-NLP (CC-BY-4.0). Los comparte la app actual.</small>
+      <small>
+        Avanzada: Hy-MT3 de Tencent (Apache 2.0) con llama.cpp (MIT). Rápida: OPUS-MT de Helsinki-NLP (CC-BY-4.0).
+      </small>
     </div>
   );
 }

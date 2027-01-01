@@ -1,7 +1,7 @@
 /** Anotar sobre la selección, sin abrir el editor. Las posiciones son físicas, de escritorio. */
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { askEngine } from "./editor/engine";
+import { advancedRequest, askEngine, usesText, type Halfway } from "./editor/engine";
 import { bounds, empty, hides, moved, type Item, type Kind } from "./editor/model";
 import { serialize } from "./editor/persist";
 import { render } from "./editor/render";
@@ -50,17 +50,33 @@ function annotated(image: HTMLCanvasElement, rect: Rect, items: Item[]) {
 }
 
 /** Lee el texto de la región sin abrir el editor ni guardar nada. */
-export async function readRegion(rect: Rect, items: Item[], offline: boolean) {
+export async function readRegion(rect: Rect, items: Item[], offline: boolean, signal: AbortSignal) {
   const covered = annotated(await regionImage(rect), rect, items.filter(hides));
-  const found = await askEngine({ cmd: "ocr", offline }, [covered]);
+  const found = await askEngine({ cmd: "ocr", offline }, [covered], undefined, signal);
   return { text: plain(found.lines), notice: found.notice };
 }
 
-/** La región con su texto traducido al español dibujado encima. */
-export async function translateRegion(rect: Rect, items: Item[], offline: boolean) {
+/** Con más píxeles, leer por adelantado ocuparía el equipo varios segundos. */
+const AHEAD_PIXELS = 2_500_000;
+
+/** Va abriendo el motor y leyendo la región mientras se decide qué hacer con ella.
+ *  Solo si se viene usando el texto: el motor abierto ocupa memoria. Nunca lee fuera del equipo. */
+export async function readAhead(rect: Rect, items: Item[], target: string, offline: boolean, signal: AbortSignal) {
+  if (!usesText()) return;
+  const images = rect.width * rect.height > AHEAD_PIXELS ? []
+    : [annotated(await regionImage(rect), rect, items.filter(hides))];
+  await askEngine({ cmd: "warm", target, offline, advanced: advancedRequest() }, images, undefined, signal);
+}
+
+/** La región con su texto traducido a `target` dibujado encima. */
+export async function translateRegion(
+  rect: Rect, items: Item[], target: string, offline: boolean,
+  onProgress: (partial: Halfway) => void, signal: AbortSignal,
+) {
   const image = await regionImage(rect);
   const covered = annotated(image, rect, items.filter(hides));
-  const found = await askEngine({ cmd: "translate", target: "es", offline }, [image, covered]);
+  const request = { cmd: "translate", target, offline, advanced: advancedRequest() };
+  const found = await askEngine(request, [image, covered], onProgress, signal);
   return { text: plain(found.lines), image: found.image!, notice: found.notice };
 }
 

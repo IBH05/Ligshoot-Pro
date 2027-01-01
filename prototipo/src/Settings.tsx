@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { Cloud } from "./Cloud";
+import { Advanced, useModels } from "./editor/Advanced";
 import { hotkeyText } from "./hotkey";
+import { UpdateSettings } from "./Updates";
 
 interface View {
   hotkey: string;
@@ -15,13 +17,27 @@ interface View {
   correctHotkey: string;
   quickHotkey: string;
   dictionary: string[];
+  updates: boolean;
 }
 
 const LIMITS = [0, 25, 50, 100, 250, 500];
 
+/** Aparte: consultarlo arranca el motor de texto. */
+function Translator() {
+  const { models, failure, ask } = useModels();
+  return (
+    <div className="translator">
+      {!models && <p className="note">{failure || "Consultando…"}</p>}
+      {models && <Advanced models={models} ask={ask} />}
+      {(models?.error || (models && failure)) && <p className="warning" role="alert">{models.error || failure}</p>}
+    </div>
+  );
+}
+
 export function Settings({ onBack }: { onBack: () => void }) {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState("");
+  const [translator, setTranslator] = useState(false);
   // Qué atajo se está grabando.
   const [recording, setRecording] = useState<"hotkey" | "correctHotkey" | "quickHotkey" | null>(null);
 
@@ -191,6 +207,18 @@ export function Settings({ onBack }: { onBack: () => void }) {
               </span>
             </section>
           )}
+          <h2>Traducción en tu equipo</h2>
+          {translator ? (
+            <Translator />
+          ) : (
+            <section>
+              <div>
+                <b>Traducción avanzada</b>
+                <span>Un modelo gratuito, sin límites y sin cuentas. Se usa si no enciendes la nube de abajo.</span>
+              </div>
+              <button className="field" onClick={() => setTranslator(true)}>Configurar…</button>
+            </section>
+          )}
           <Cloud />
           <section>
             <div>
@@ -204,6 +232,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
               Abrir carpeta
             </button>
           </section>
+          <UpdateSettings enabled={view.updates} onChange={(updates) => change({ updates })} />
         </>
       )}
     </main>
