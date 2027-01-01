@@ -7,7 +7,9 @@ idiomas al azar. También se probó leer con el modelo «tiny» y repasar con el
 normal los renglones dudosos: para ir 1,6 veces más rápido, fallaba un 26 % más.
 """
 
+import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -90,44 +92,71 @@ def sample(rng, latin, asian):
     return line, image
 
 
-def read(images, full):
-    """(textos, segundos) con el modelo original o con el de la app."""
+VARIANTS = {    # cada una en su proceso: así la memoria es la suya
+    "original": {"QUICKSNAP_OCR_FULL": "1"},
+    "a 8 bits": {},
+    "8 bits, tope": {"ONEDNN_MAX_CPU_ISA": "AVX512_CORE_FP16"},     # sin AMX
+}
+
+
+def samples(count):
+    """(textos, recortes), siempre los mismos en el mismo equipo."""
+    rng = np.random.default_rng(7)
+    latin, asian = fonts(LATIN), fonts(ASIAN)
+    lines, images = zip(*[sample(rng, latin, asian) for _ in range(count)])
+    return [normal(line) for line in lines], list(images)
+
+
+def read(count):
+    """Lee los renglones y devuelve el resultado como JSON."""
     from rapidocr.ch_ppocr_rec.typings import TextRecInput
-    os.environ["QUICKSNAP_OCR_FULL"] = "1" if full else ""
+    images = samples(count)[1]
     start = time.perf_counter()
     reader = ocr_engine._build("openvino", detector=False).text_rec
     loaded = time.perf_counter() - start
-    reader(TextRecInput(images[:20], True))
+    if type(reader).__name__ != "LineReader":
+        raise SystemExit("No se ha usado OpenVINO")
     times = []
-    for _ in range(2):
+    for _ in range(3):      # la primera vez aún prepara tamaños
         start = time.perf_counter()
         found = reader(TextRecInput(images, True))
         times.append(time.perf_counter() - start)
-    return [normal(t) for t in found.txts], min(times), loaded
+    return json.dumps({"texts": [normal(t) for t in found.txts], "seconds": min(times),
+                       "loaded": loaded, "memory": peak_memory()})
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     count = int(sys.argv[1]) if sys.argv[1:] else 1500
-    rng = np.random.default_rng(7)
-    latin, asian = fonts(LATIN), fonts(ASIAN)
-    samples = [sample(rng, latin, asian) for _ in range(count)]
-    lines, images = [normal(t) for t, _ in samples], [image for _, image in samples]
-    print(f"procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}, {os.cpu_count()} hilos · "
-          f"{count} renglones, {len(latin)} letras latinas y {len(asian)} asiáticas")
+    lines = samples(count)[0]
+    import openvino
+    print(f"procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}, {os.cpu_count()} hilos, "
+          f"{openvino.Core().get_property('CPU', 'OPTIMIZATION_CAPABILITIES')} · {count} renglones, "
+          f"{len(fonts(LATIN))} letras latinas y {len(fonts(ASIAN))} asiáticas", flush=True)
     results = {}
-    for name, full in (("original", True), ("a 8 bits", False)):
-        texts, seconds, loaded = read(images, full)
-        results[name] = texts
-        wrong = [distance(a, b) for a, b in zip(lines, texts)]
-        print(f"{name:<12}{100 - 100 * sum(wrong) / sum(map(len, lines)):>8.2f} %"
-              f"{sum(w > 0 for w in wrong):>6} con fallos{seconds:>8.2f} s"
-              f"   (carga {loaded:.2f} s, memoria {peak_memory()} MB)", flush=True)
-    different = [(t, a, b) for t, a, b in zip(lines, *results.values()) if a != b]
-    print(f"Distintos: {len(different)}")
-    for expected, original, light in different[:25]:
-        print(f"   {expected!r}: original {original!r}, a 8 bits {light!r}")
+    for name, extra in VARIANTS.items():
+        done = subprocess.run([sys.executable, "-X", "faulthandler", __file__, str(count), "--leer"],
+                              env={**os.environ, **extra}, capture_output=True, text=True, encoding="utf-8")
+        if done.returncode:
+            print(f"{name:<13} se cerró con {done.returncode}: {done.stderr[-1500:]}", flush=True)
+            continue
+        found = results[name] = json.loads(done.stdout.splitlines()[-1])
+        wrong = [distance(a, b) for a, b in zip(lines, found["texts"])]
+        print(f"{name:<13}{100 - 100 * sum(wrong) / sum(map(len, lines)):>7.2f} %"
+              f"{sum(w > 0 for w in wrong):>6} con fallos{found['seconds']:>8.2f} s"
+              f"   (carga {found['loaded']:.2f} s, memoria {found['memory']} MB)", flush=True)
+    if {"original", "a 8 bits"} <= results.keys():
+        pairs = zip(lines, results["original"]["texts"], results["a 8 bits"]["texts"])
+        different = [row for row in pairs if row[1] != row[2]]
+        print(f"Distintos: {len(different)}")
+        for expected, original, light in different[:25]:
+            print(f"   {expected!r}: original {original!r}, a 8 bits {light!r}")
+    if len(results) < len(VARIANTS):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
-    main()
+    if "--leer" in sys.argv:
+        print(read(int(sys.argv[1])))
+    else:
+        main()

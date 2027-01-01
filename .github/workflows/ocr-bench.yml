@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]     # cada máquina puede traer otro procesador
+        copy: [1, 2, 3, 4, 5, 6]     # cada máquina puede traer otro procesador
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
