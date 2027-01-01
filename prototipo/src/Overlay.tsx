@@ -1,11 +1,13 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Copy, Download, Languages, Pin, ScanSearch, ScanText, Undo2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { colorFor, COLORS, finish, lensRegion, readAhead, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
 import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
+import { Glass } from "./Glass";
 import type { Rect, Selection, Shot } from "./types";
 
 /** Lo leído o traducido de la región, mientras no se cambie. */
@@ -42,6 +44,7 @@ export function Overlay({ index }: { index: number }) {
   const [tool, setTool] = useState<Kind | null>(null);
   const [color, setColor] = useState(() => localStorage.getItem("overlayColor") ?? COLORS[0]);
   const [width, setWidth] = useState(360);
+  const [height, setHeight] = useState(44);
   const [problem, setProblem] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState("");
@@ -357,7 +360,9 @@ export function Overlay({ index }: { index: number }) {
   });
 
   useLayoutEffect(() => {
-    if (toolbar.current) setWidth(toolbar.current.offsetWidth);
+    if (!toolbar.current) return;
+    setWidth(toolbar.current.offsetWidth);
+    setHeight(toolbar.current.offsetHeight); // en un monitor estrecho ocupa dos filas
   });
 
   /** Posición física de escritorio, sin salirse de la región. */
@@ -509,89 +514,92 @@ export function Overlay({ index }: { index: number }) {
           className="toolbar"
           style={{
             left: Math.max(8, Math.min(box.left + box.width - width, innerWidth - width - 8)),
-            top: Math.max(8, box.top + box.height + 66 > innerHeight
-              ? Math.min(box.top + box.height, innerHeight) - 58 : box.top + box.height + 10),
+            top: Math.max(8, box.top + box.height + height + 22 > innerHeight
+              ? Math.min(box.top + box.height, innerHeight) - height - 14 : box.top + box.height + 12),
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
-          {TOOLS.map(([kind, digit, name]) => (
-            <button
-              key={kind}
-              className={tool === kind ? "tool active" : "tool"}
-              aria-label={name}
-              aria-pressed={tool === kind}
-              title={`${name} (${digit})`}
-              onClick={() => setTool(tool === kind ? null : kind)}
-            >
-              <Icon tool={kind} />
+          <Glass className="arrive">
+            {TOOLS.map(([kind, digit, name]) => (
+              <button
+                key={kind}
+                className={tool === kind ? "tool active" : "tool"}
+                aria-label={name}
+                aria-pressed={tool === kind}
+                title={`${name} (${digit})`}
+                onClick={() => setTool(tool === kind ? null : kind)}
+              >
+                <Icon tool={kind} />
+              </button>
+            ))}
+            {COLORS.map((value) => (
+              <button
+                key={value}
+                className={color === value ? "tint active" : "tint"}
+                style={{ "--ink": value } as CSSProperties}
+                aria-label={`Color ${value}`}
+                onClick={() => {
+                  setColor(value);
+                  localStorage.setItem("overlayColor", value);
+                }}
+              />
+            ))}
+            <button className="tool" onClick={() => share(items.slice(0, -1))} disabled={!items.length} aria-label="Deshacer" title="Deshacer (Ctrl+Z)">
+              <Undo2 />
             </button>
-          ))}
-          {COLORS.map((value) => (
-            <button
-              key={value}
-              className={color === value ? "tint active" : "tint"}
-              style={{ background: value }}
-              aria-label={`Color ${value}`}
-              onClick={() => {
-                setColor(value);
-                localStorage.setItem("overlayColor", value);
-              }}
-            />
-          ))}
-          <button className="tool" onClick={() => share(items.slice(0, -1))} disabled={!items.length} title="Deshacer (Ctrl+Z)">
-            ↶
-          </button>
-          <button onClick={() => void quick("read")} disabled={!!busy} title="Leer el texto y copiarlo (T)">
-            Leer texto
-          </button>
-          <button
-            onClick={() => (translated ? forget() : void quick("translate"))}
-            disabled={!!busy}
-            title={`Traducir al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()} (Ctrl+Z)`}
-          >
-            {translated ? "Original" : "Traducir"}
-          </button>
-          <span className="language">
-            <button
-              aria-haspopup="menu" aria-expanded={menu} aria-label="Idioma de la traducción"
-              title="Idioma de la traducción" onClick={() => setMenu(!menu)}
-            >
-              {language.toUpperCase()} ▾
+          </Glass>
+          <Glass className="arrive">
+            <button onClick={() => void quick("read")} disabled={!!busy} title="Leer el texto y copiarlo (T)">
+              <ScanText /> Leer texto
             </button>
-            {menu && (
-              <span role="menu" className={box.top + box.height + 290 > innerHeight ? "up" : ""}>
-                {LANGUAGES.map(([code, name]) => (
-                  <button
-                    key={code} role="menuitemradio" aria-checked={code === language}
-                    className={code === language ? "active" : ""} onClick={() => speak(code)}
-                  >
-                    {name}
-                  </button>
-                ))}
-              </span>
-            )}
-          </span>
-          <button onClick={() => void quick("lens")} disabled={!!busy} title="Buscar la imagen con Google Lens (L)">
-            Lens
-          </button>
-          <button className="primary" onClick={() => done(false, false)} title="Copiar la imagen (Enter o Ctrl+C)">
-            Copiar
-          </button>
-          <button onClick={() => done(true, false)} title="Guardar (Ctrl+S)">
-            Guardar
-          </button>
-          <button onClick={() => done(false, true)} title="Fijar encima de las demás ventanas (F)">
-            Fijar
-          </button>
-          <button onClick={() => void invoke("cancel")} aria-label="Cancelar">
-            ✕
-          </button>
+            <button
+              onClick={() => (translated ? forget() : void quick("translate"))}
+              disabled={!!busy}
+              title={`Traducir al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()} (Ctrl+Z)`}
+            >
+              <Languages /> {translated ? "Original" : "Traducir"}
+            </button>
+            <span className="language">
+              <button
+                aria-haspopup="menu" aria-expanded={menu} aria-label="Idioma de la traducción"
+                title="Idioma de la traducción" onClick={() => setMenu(!menu)}
+              >
+                {language.toUpperCase()} <ChevronDown />
+              </button>
+              {menu && (
+                <Glass role="menu" className={box.top + box.height + 320 > innerHeight ? "arrive up" : "arrive"}>
+                  {LANGUAGES.map(([code, name]) => (
+                    <button key={code} role="menuitemradio" aria-checked={code === language} onClick={() => speak(code)}>
+                      <Check /> {name}
+                    </button>
+                  ))}
+                </Glass>
+              )}
+            </span>
+            <button className="tool" onClick={() => void quick("lens")} disabled={!!busy} aria-label="Lens" title="Buscar la imagen con Google Lens (L)">
+              <ScanSearch />
+            </button>
+          </Glass>
+          <Glass className="arrive">
+            <button className="tool" onClick={() => done(true, false)} aria-label="Guardar" title="Guardar (Ctrl+S)">
+              <Download />
+            </button>
+            <button className="tool" onClick={() => done(false, true)} aria-label="Fijar" title="Fijar encima de las demás ventanas (F)">
+              <Pin />
+            </button>
+            <button className="primary" onClick={() => done(false, false)} title="Copiar la imagen (Enter o Ctrl+C)">
+              <Copy /> Copiar
+            </button>
+          </Glass>
+          <Glass className="arrive">
+            <button className="tool" onClick={() => void invoke("cancel")} aria-label="Cancelar" title="Cancelar (Esc)"><X /></button>
+          </Glass>
         </div>
       )}
-      {(busy || problem) && <div className="hint">{busy || problem}</div>}
+      {(busy || problem) && <Glass className="hint arrive">{busy || problem}</Glass>}
       {result && bar && box && (
-        <div
-          className="reading"
+        <Glass
+          className="reading arrive"
           style={
             innerWidth - box.left - box.width > 360
               ? { left: Math.max(8, box.left + box.width + 12), top: Math.max(8, Math.min(box.top, innerHeight - 320)) }
@@ -605,16 +613,16 @@ export function Overlay({ index }: { index: number }) {
         >
           <header>
             <b>{result.image ? "Traducción" : "Texto leído"}</b>
-            <button onClick={() => copyText(result.text)} title="Ctrl+C">Copiar texto</button>
-            <button onClick={forget} aria-label="Cerrar" title="Esc">✕</button>
+            <button className="field" onClick={() => copyText(result.text)} title="Ctrl+C">Copiar texto</button>
+            <button className="round" onClick={forget} aria-label="Cerrar" title="Esc"><X /></button>
           </header>
           <p>{result.text}</p>
           {result.notice && <small>{result.notice}</small>}
-        </div>
+        </Glass>
       )}
       {zoom > 1 && <div className="zoom">{zoom}× · botón central: mover · 0: ver todo</div>}
       {!selection?.dragging && !selection?.pending && (
-        <div className="hint">Arrastra · clic: ventana · rueda: zoom · Enter monitor · A todo · R repetir · C color · Esc salir</div>
+        <Glass className="hint">Arrastra · clic: ventana · rueda: zoom · Enter monitor · A todo · R repetir · C color · Esc salir</Glass>
       )}
     </div>
   );

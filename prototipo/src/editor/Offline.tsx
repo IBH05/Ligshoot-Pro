@@ -1,3 +1,4 @@
+import { Glass } from "../Glass";
 import { Advanced, useModels } from "./Advanced";
 
 const DIRECTIONS = [["es", "Inglés → español"], ["en", "Español → inglés"]];
@@ -6,7 +7,7 @@ const DIRECTIONS = [["es", "Inglés → español"], ["en", "Español → inglés
 export function Offline({ always, onAlways }: { always: boolean; onAlways: (value: boolean) => void }) {
   const { models, failure, ask } = useModels();
   return (
-    <div className="offline">
+    <Glass className="offline arrive">
       <b>Traducir en este equipo</b>
       {!models && <p>{failure || "Consultando…"}</p>}
       {models && <Advanced models={models} ask={ask} />}
@@ -20,7 +21,7 @@ export function Offline({ always, onAlways }: { always: boolean; onAlways: (valu
             ) : models.target === code ? (
               <em>Descargando… {models.percent} %</em>
             ) : (
-              <button disabled={!!models.target} onClick={() => ask({ cmd: "download", target: code })}>
+              <button className="field" disabled={!!models.target} onClick={() => ask({ cmd: "download", target: code })}>
                 Descargar ({models.size} MB)
               </button>
             )}
@@ -34,6 +35,6 @@ export function Offline({ always, onAlways }: { always: boolean; onAlways: (valu
       <small>
         Avanzada: Hy-MT3 de Tencent (Apache 2.0) con llama.cpp (MIT). Rápida: OPUS-MT de Helsinki-NLP (CC-BY-4.0).
       </small>
-    </div>
+    </Glass>
   );
 }

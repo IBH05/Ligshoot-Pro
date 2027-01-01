@@ -32,6 +32,21 @@ desactivarlo) y abrir al iniciar Windows, en la bandeja. Se guardan en
 Windows, o ser una tecla F o Impr Pant. Con el historial desactivado la última captura
 se puede editar, pero vive solo en memoria.
 
+### Aspecto
+
+El estilo sigue el «Liquid Glass» de iOS: es de cristal solo lo que flota (barras, menús y
+avisos); tarjetas, listas y capturas son sólidas para leerse bien. En Ajustes:
+
+- **Tema**: el de Windows, claro u oscuro. Lo que sale sobre la pantalla al capturar es
+  siempre oscuro.
+- **Cristal**: de casi transparente a opaco, que además quita el desenfoque.
+
+Si en Windows quitas los efectos de transparencia o pides más contraste, el cristal sale
+opaco; si quitas las animaciones, no se mueve nada.
+
+El cristal es `src/Glass.tsx` (desenfoca y curva lo de detrás) y los colores están al
+principio de `src/styles.css`. Letra: Inter (OFL 1.1). Iconos: Lucide (ISC).
+
 ## Editor
 
 `V` mover · `A` flecha · `L` línea · `R` rectángulo · `E` elipse · `D` lápiz ·
@@ -46,7 +61,7 @@ reconstruir: para secretos, `K`.
 ## Traducción sobre la imagen
 
 **Traducir** dibuja el texto traducido encima del original, y se puede seleccionar y
-copiar. Arriba de la imagen, **Original / Traducción** cambia entre las dos versiones;
+copiar. Debajo de la imagen, **Original / Traducción** cambia entre las dos versiones;
 al pasar el ratón sobre un párrafo traducido (con `O` o `V`) se ve lo que decía, y
 cambiar de idioma vuelve a traducir.
 
@@ -97,7 +112,7 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
 - **Leer texto** (`T`): copia el texto y lo muestra al lado. Lee letra latina, china,
   japonesa y cirílica.
 - **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción sobre la región; otra vez,
-  vuelve al original. El botón de al lado (**ES ▾**) elige el idioma y traduce; se recuerda
+  vuelve al original. El botón de al lado (**ES**) elige el idioma y traduce; se recuerda
   para la próxima vez, también en el editor. `Esc` cancela lo que esté en marcha. Sin internet y sin la traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto
   se deja como está y se avisa.
 - **Lens** (`L`): manda la región a Google Lens en el navegador.

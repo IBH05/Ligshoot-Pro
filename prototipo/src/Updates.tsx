@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { BellRing, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Row } from "./controls";
 
 interface Status {
   current: string;
@@ -85,24 +87,20 @@ export function UpdateSettings({ enabled, onChange }: { enabled: boolean; onChan
   return (
     <>
       <h2>Versión {current}</h2>
-      {unavailable ? <p className="note">{unavailable}</p> : (
-        <>
-          <section>
-            <label htmlFor="updates">
-              <b>Avisar de versiones nuevas</b>
-              <span>Lo pregunta a GitHub al abrir y cada 6 horas, sin enviar datos tuyos. Nada se instala sin que lo pidas.</span>
-            </label>
+      {unavailable ? <p className="note" style={{ marginTop: 0 }}>{unavailable}</p> : (
+        <div className="group">
+          <Row icon={BellRing} tile="#ff3b30" title="Avisar de versiones nuevas" control="updates"
+            text={<span>Lo pregunta a GitHub al abrir y cada 6 horas, sin enviar datos tuyos. Nada se instala sin que lo pidas.</span>}>
             <input id="updates" type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
-          </section>
-          <section>
-            <div>
-              <b>{version ? `Hay una versión nueva: ${version}` : "Buscar ahora"}</b>
+          </Row>
+          <Row icon={RefreshCw} tile="#8e8e93" title={version ? `Hay una versión nueva: ${version}` : "Buscar ahora"}
+            text={
               <span role="status">
                 {percent !== null ? progress(percent) : error ? error
                   : version ? "Tus capturas y ajustes se conservan."
                     : checked ? "Tienes la última versión." : "También se puede mirar en cualquier momento."}
               </span>
-            </div>
+            }>
             {version ? (
               <button className="primary" disabled={percent !== null} onClick={() => void invoke("update_install")}>
                 Actualizar
@@ -110,8 +108,8 @@ export function UpdateSettings({ enabled, onChange }: { enabled: boolean; onChan
             ) : (
               <button className="field" disabled={asking} onClick={check}>{asking ? "Buscando…" : "Buscar"}</button>
             )}
-          </section>
-        </>
+          </Row>
+        </div>
       )}
     </>
   );

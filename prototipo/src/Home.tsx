@@ -1,7 +1,10 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ScanText, Settings as Gear, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Logo } from "./controls";
 import { Editor } from "./editor/Editor";
+import { Glass } from "./Glass";
 import { History } from "./History";
 import { Settings } from "./Settings";
 import { UpdateBanner } from "./Updates";
@@ -78,20 +81,25 @@ export function Home() {
 
   return (
     <main>
-      <header>
-        <div>
-          <h1>QuickSnap</h1>
-          <p>Prototipo de la nueva interfaz</p>
+      <header className="topbar">
+        <div className="brand">
+          <Logo />
+          <div>
+            <h1>QuickSnap</h1>
+            <p>Prototipo de la nueva interfaz</p>
+          </div>
         </div>
-        <span className="actions">
-          <button onClick={() => setConfiguring(true)}>Ajustes</button>
+        <Glass as="span" className="actions">
+          <button className="round" onClick={() => setConfiguring(true)} aria-label="Ajustes" title="Ajustes">
+            <Gear />
+          </button>
           <button onClick={() => void invoke("capture_later")} title="Da tiempo a abrir un menú antes de capturar">
-            En 5 s
+            <Timer /> En 5 s
           </button>
           <button className="primary" onClick={() => void invoke("capture")}>
             Capturar <kbd>{state.hotkey}</kbd>
           </button>
-        </span>
+        </Glass>
       </header>
       <UpdateBanner />
       {state.hotkeyError && <p className="warning">{state.hotkeyError}</p>}
@@ -113,7 +121,7 @@ export function Home() {
               {last.annotated && !last.temporary && " · con anotaciones (se ven en Editar)"}
             </span>
             {saved && (
-              <button className="primary edit" onClick={() => setEditing(saved)}>
+              <button className="field edit" onClick={() => setEditing(saved)}>
                 Editar
               </button>
             )}
@@ -122,6 +130,7 @@ export function Home() {
         </section>
       ) : entries.length > 0 ? null : (
         <section className="empty">
+          <ScanText />
           <p>
             Pulsa <kbd>{state.hotkey}</kbd> desde cualquier programa.
           </p>

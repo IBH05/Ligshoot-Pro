@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { Languages, ScanText } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Row } from "./controls";
 import { askEngine } from "./editor/engine";
 import { month, type Days } from "./usage";
 
@@ -22,12 +24,12 @@ type Name = "translate" | "read";
 
 const SERVICES = [
   {
-    name: "translate" as Name, kind: "chars" as const, unit: "caracteres",
+    icon: Languages, name: "translate" as Name, kind: "chars" as const, unit: "caracteres",
     title: "Traducir con Azure",
     help: "Envía a Microsoft solo el texto de la imagen, sin lo censurado.",
   },
   {
-    name: "read" as Name, kind: "images" as const, unit: "imágenes",
+    icon: ScanText, name: "read" as Name, kind: "images" as const, unit: "imágenes",
     title: "Leer la imagen con Azure",
     help: "Envía a Microsoft la imagen, con las censuras puestas. Lo que no hayas tapado, va.",
   },
@@ -100,7 +102,7 @@ export function Cloud() {
   return (
     <>
       <h2>Nube (opcional)</h2>
-      <p className="note">
+      <p className="note" style={{ marginTop: 0 }}>
         Con tu cuenta de Azure. Crea los recursos en la capa gratuita <b>F0</b>: no puede cobrarte.
         Además, al llegar al tope de abajo QuickSnap deja de enviar y usa lo de siempre.
       </p>
@@ -111,20 +113,17 @@ export function Cloud() {
           <button onClick={() => void invoke<View>("cloud_reset_usage").then(setView)}>Poner a cero</button>
         </p>
       )}
-      {SERVICES.map(({ name, kind, unit, title, help }) => {
+      <div className="group">
+      {SERVICES.map(({ icon, name, kind, unit, title, help }) => {
         const service = view[name];
         const used = view.usage ? month(view.usage, kind, new Date()).total : 0;
         const share = service.limit ? used / service.limit : 1;
         return (
           <section key={name} className="cloud" aria-label={title}>
-            <header>
-              <label htmlFor={`azure-${name}`}>
-                <b>{title}</b>
-                <span>{help}</span>
-              </label>
+            <Row icon={icon} tile="#0a84ff" title={title} text={<span>{help}</span>} control={`azure-${name}`}>
               <input id={`azure-${name}`} type="checkbox" checked={service.on}
                 onChange={(e) => void change(name, { on: e.target.checked })} />
-            </header>
+            </Row>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -175,6 +174,7 @@ export function Cloud() {
           </section>
         );
       })}
+      </div>
       <p className="note">
         El contador es el de este equipo; el de Azure manda. «Traducir sin internet» del editor apaga también la nube.
       </p>

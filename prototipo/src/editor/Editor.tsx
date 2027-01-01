@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ChevronLeft, Copy, Download, EyeOff, Languages, Maximize, Minus, Pin as PinIcon, Plus, Redo2, ScanSearch, Undo2,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Segmented, Slider } from "../controls";
+import { Glass } from "../Glass";
 import type { Entry } from "../types";
 import { Icon } from "./icons";
 import {
@@ -129,8 +134,8 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   // Zoom 1 = un píxel de la imagen por píxel real de pantalla.
   const fitted = clampZoom(Math.min(
     1,
-    ((room.width - 32) * devicePixelRatio) / view.width,
-    ((room.height - 32) * devicePixelRatio) / view.height,
+    (room.width * devicePixelRatio) / view.width,
+    (room.height * devicePixelRatio) / view.height,
   ));
   const level = zoom ?? fitted;
   const scale = level / devicePixelRatio; // píxel de imagen -> píxel CSS
@@ -180,7 +185,12 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
 
   useLayoutEffect(() => {
     const element = stage.current!;
-    const measure = () => setRoom({ width: element.offsetWidth, height: element.offsetHeight });
+    // Sin el relleno, que es de las barras, y contando las de desplazamiento: si no, parpadearía.
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(element);
+    const measure = () => setRoom({
+      width: element.offsetWidth - parseFloat(paddingLeft) - parseFloat(paddingRight),
+      height: element.offsetHeight - parseFloat(paddingTop) - parseFloat(paddingBottom),
+    });
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
@@ -659,83 +669,92 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   return (
     <div className="editor">
       <header>
-        <button onClick={onBack}>← Volver</button>
-        <button onClick={() => setHistory(undo)} disabled={!history.past.length} title="Ctrl+Z">Deshacer</button>
-        <button onClick={() => setHistory(redo)} disabled={!history.future.length} title="Ctrl+Y">Rehacer</button>
+        <Glass as="button" className="back" onClick={onBack} aria-label="Volver" title="Volver (Esc)"><ChevronLeft /></Glass>
+        <Glass as="span" className="actions">
+          <button className="round" onClick={() => setHistory(undo)} disabled={!history.past.length} aria-label="Deshacer" title="Deshacer (Ctrl+Z)">
+            <Undo2 />
+          </button>
+          <button className="round" onClick={() => setHistory(redo)} disabled={!history.future.length} aria-label="Rehacer" title="Rehacer (Ctrl+Y)">
+            <Redo2 />
+          </button>
+        </Glass>
         <span className="space" />
-        {(COLORS.includes(color) ? COLORS : [...COLORS, color]).map((value) => (
+        <Glass as="span" className="actions">
           <button
-            key={value}
-            className={`swatch${(current?.color ?? color) === value ? " active" : ""}`}
-            style={{ background: value }}
-            aria-label={`Color ${value}`}
-            onClick={() => {
-              setColor(value);
-              restyle({ color: value });
+            onClick={() => void censor()}
+            disabled={!!busy}
+            title="Tapar correos, teléfonos, tarjetas y claves (Ctrl+H)"
+          >
+            <EyeOff /> Censurar
+          </button>
+          <button
+            onClick={() => void translate(target)}
+            disabled={!!busy || history.doc.translation !== null}
+            title="Traducir sobre la imagen. En línea envía el texto leído a Google."
+          >
+            <Languages /> Traducir
+          </button>
+          <select value={target} aria-label="Idioma" disabled={!!busy}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              saveLanguage(e.target.value);
+              // Con la traducción a la vista, cambiar de idioma la rehace.
+              if (history.doc.translation !== null) void translate(e.target.value);
+            }}>
+            {LANGUAGES.map(([code, name]) => (
+              <option key={code} value={code}>{name}</option>
+            ))}
+          </select>
+        </Glass>
+        <Glass as="span" className="actions">
+          <button className="round" onClick={() => void lens()} aria-label="Lens" title="Buscar con Google Lens: la imagen se envía a Google">
+            <ScanSearch />
+          </button>
+          <button className="round" onClick={() => void deliver(false, true)} aria-label="Fijar" title="Dejarla encima de las demás ventanas">
+            <PinIcon />
+          </button>
+          <button className="round" onClick={() => void deliver(true)} aria-label="Guardar" title="Guardar (Ctrl+S)"><Download /></button>
+          <button className="primary" onClick={() => void deliver(false)} title="Ctrl+C"><Copy /> Copiar</button>
+        </Glass>
+      </header>
+      <Glass as="nav">
+        <div>
+          {TOOLS.map(([value, letter, name]) => (
+            <button
+              key={value}
+              className={tool === value ? "active" : ""}
+              title={`${name} (${letter.toUpperCase()})`}
+              aria-label={name}
+              aria-pressed={tool === value}
+              onClick={() => choose(value)}
+            >
+              <Icon tool={value} />
+            </button>
+          ))}
+          <div className="style">
+            {(COLORS.includes(color) ? COLORS : [...COLORS, color]).map((value) => (
+              <button
+                key={value}
+                className={(current?.color ?? color) === value ? "tint active" : "tint"}
+                style={{ "--ink": value } as CSSProperties}
+                aria-label={`Color ${value}`}
+                onClick={() => {
+                  setColor(value);
+                  restyle({ color: value });
+                }}
+              />
+            ))}
+          </div>
+          <Slider
+            min={1} max={16} aria-label="Grosor" title="Grosor" value={current?.width ?? width}
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setWidth(value);
+              restyle({ width: value }, `width-${selected}`);
             }}
           />
-        ))}
-        <input
-          type="range" min="1" max="16" aria-label="Grosor" value={current?.width ?? width}
-          onChange={(event) => {
-            const value = Number(event.target.value);
-            setWidth(value);
-            restyle({ width: value }, `width-${selected}`);
-          }}
-        />
-        <span className="space" />
-        <span className="group">
-        <button
-          onClick={() => void censor()}
-          disabled={!!busy}
-          title="Tapar correos, teléfonos, tarjetas y claves (Ctrl+H)"
-        >
-          Censurar
-        </button>
-        <button
-          onClick={() => void translate(target)}
-          disabled={!!busy || history.doc.translation !== null}
-          title="Traducir sobre la imagen. En línea envía el texto leído a Google."
-        >
-          Traducir
-        </button>
-        <select value={target} aria-label="Idioma" disabled={!!busy}
-          onChange={(e) => {
-            setTarget(e.target.value);
-            saveLanguage(e.target.value);
-            // Con la traducción a la vista, cambiar de idioma la rehace.
-            if (history.doc.translation !== null) void translate(e.target.value);
-          }}>
-          {LANGUAGES.map(([code, name]) => (
-            <option key={code} value={code}>{name}</option>
-          ))}
-        </select>
-        </span>
-        <span className="group">
-        <button onClick={() => void lens()} title="Buscar con Google Lens: la imagen se envía a Google">
-            Lens
-          </button>
-          <button onClick={() => void deliver(false, true)} title="Dejarla encima de las demás ventanas">
-            Fijar
-          </button>
-          <button onClick={() => void deliver(true)} title="Ctrl+S">Guardar</button>
-        <button className="primary" onClick={() => void deliver(false)} title="Ctrl+C">Copiar</button>
-        </span>
-      </header>
-      <nav>
-        {TOOLS.map(([value, letter, name]) => (
-          <button
-            key={value}
-            className={tool === value ? "active" : ""}
-            title={`${name} (${letter.toUpperCase()})`}
-            aria-label={name}
-            aria-pressed={tool === value}
-            onClick={() => choose(value)}
-          >
-            <Icon tool={value} />
-          </button>
-        ))}
-      </nav>
+        </div>
+      </Glass>
       <div
         className={`board${panning ? " panning" : ""}`}
         ref={stage}
@@ -798,35 +817,39 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           )}
         </div>
       </div>
-      {(translation || translations.length > 0) && (
-        <div className="versions" role="group" aria-label="Versión de la imagen">
-          <button className={translation ? "" : "active"} aria-pressed={!translation}
-            onClick={showOriginal} disabled={!!busy}>Original</button>
-          <button className={translation ? "active" : ""} aria-pressed={!!translation}
-            onClick={() => void translate(target)} disabled={!!busy}>Traducción</button>
-        </div>
-      )}
       <footer>
-        <span>{view.width} × {view.height} px</span>
-        {history.doc.crop && (
-          <button onClick={() => setHistory((h) => commit(h, { crop: null }))}>Quitar recorte</button>
-        )}
-        <button onClick={() => setPanel(!panel)} aria-expanded={panel}>Traductor…</button>
+        <Glass as="span" className="actions">
+          <span>{view.width} × {view.height} px</span>
+          {history.doc.crop && (
+            <button onClick={() => setHistory((h) => commit(h, { crop: null }))}>Quitar recorte</button>
+          )}
+          <button onClick={() => setPanel(!panel)} aria-expanded={panel}>Traductor…</button>
+        </Glass>
         <span className="space" />
-        {cropping && (
-          <>
+        {cropping ? (
+          <Glass as="span" className="actions arrive">
             <span>{cropping.width} × {cropping.height}</span>
-            <button className="primary" onClick={applyCrop}>Aplicar recorte</button>
             <button onClick={() => setCropping(null)}>Cancelar</button>
-            <span className="space" />
-          </>
+            <button className="primary" onClick={applyCrop}>Aplicar recorte</button>
+          </Glass>
+        ) : (translation || translations.length > 0) && (
+          <Glass className="versions arrive">
+            <Segmented
+              label="Versión de la imagen" value={translation ? "translated" : "original"} disabled={!!busy}
+              options={[["original", "Original"], ["translated", "Traducción"]]}
+              onChange={(value) => (value === "original" ? showOriginal() : void translate(target))}
+            />
+          </Glass>
         )}
-        <button onClick={() => zoomBy(1 / ZOOM_STEP)} title="Alejar (Ctrl −)" aria-label="Alejar">−</button>
-        <button onClick={() => setZoom(1)} title="Tamaño real (Ctrl 1)" aria-label="Tamaño real">
-          {Math.round(level * 100)} %
-        </button>
-        <button onClick={() => zoomBy(ZOOM_STEP)} title="Acercar (Ctrl +)" aria-label="Acercar">+</button>
-        <button onClick={() => setZoom(null)} title="Ajustar a la ventana (Ctrl 0)">Ajustar</button>
+        <span className="space" />
+        <Glass as="span" className="actions">
+          <button className="round" onClick={() => zoomBy(1 / ZOOM_STEP)} title="Alejar (Ctrl −)" aria-label="Alejar"><Minus /></button>
+          <button className="level" onClick={() => setZoom(1)} title="Tamaño real (Ctrl 1)" aria-label="Tamaño real">
+            {Math.round(level * 100)} %
+          </button>
+          <button className="round" onClick={() => zoomBy(ZOOM_STEP)} title="Acercar (Ctrl +)" aria-label="Acercar"><Plus /></button>
+          <button className="round" onClick={() => setZoom(null)} title="Ajustar a la ventana (Ctrl 0)" aria-label="Ajustar"><Maximize /></button>
+        </Glass>
       </footer>
       {panel && (
         <Offline
@@ -848,10 +871,10 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         </div>
       )}
       {(busy || notice) && (
-        <p className="toast" role="status">
-          {busy || notice}
-          {running && <button onClick={() => running.abort()} title="Esc">Cancelar</button>}
-        </p>
+        <Glass as="p" className="toast arrive" role="status">
+          <span>{busy || notice}</span>
+          {running && <button className="field" onClick={() => running.abort()} title="Esc">Cancelar</button>}
+        </Glass>
       )}
     </div>
   );
