@@ -120,6 +120,12 @@ class PrivacyTest(unittest.TestCase):
             import openvino_telemetry  # noqa: F401
 
 
+class ProcessorTest(unittest.TestCase):
+    def test_amx_stays_off(self):
+        # Con AMX a la vista, el lector a 8 bits cierra el programa en Windows.
+        self.assertEqual(os.environ.get("ONEDNN_MAX_CPU_ISA"), "AVX512_CORE_FP16")
+
+
 class MemoryTest(unittest.TestCase):
     def test_openvino_keeps_no_shape_cache(self):
         # Si RapidOCR cambia por dentro, esto avisa de que el ajuste se perdió.

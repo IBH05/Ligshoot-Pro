@@ -30,7 +30,7 @@ def _load(core, settings):
     """El modelo a 8 bits si sale de ese mismo original; si no, el original.
 
     El de 8 bits lo hace tools/ocr_cuantizar.py: acierta lo mismo y lee entre
-    1,5 y 2 veces más rápido (tools/ocr_renglones.py).
+    1,4 y 2 veces más rápido (tools/ocr_renglones.py).
     """
     if LIGHT.is_file() and not os.environ.get("QUICKSNAP_OCR_FULL"):
         model = core.read_model(LIGHT)
