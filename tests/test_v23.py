@@ -17,7 +17,7 @@ from PyQt6.QtCore import Qt  # noqa: E402
 
 from test_v22 import OverlayCase, app  # noqa: E402  (prepara también sys.path)
 
-from core import (image_translation, ocr_engine, offline_translation, privacy,  # noqa: E402
+from core import (image_translation, line_reader, ocr_engine, offline_translation, privacy,  # noqa: E402
                   stopping, translator)
 
 Request = namedtuple("Request", "img return_word_box")
@@ -172,6 +172,22 @@ class TestLineReader(unittest.TestCase):
             stopping.listen(None)
         self.assertEqual(list(reader(Request(images, False)).txts),
                          ["Save", "The garden looks nice today", "Open file"])
+
+    def test_the_light_model_belongs_to_the_one_rapidocr_brings(self):
+        if ocr_engine._engine() and ocr_engine.backend != "openvino":
+            self.skipTest("sin OpenVINO")
+        import openvino
+        core, settings = openvino.Core(), ocr_engine._engine().cfg.Rec
+        # Si falla, RapidOCR cambió el modelo: repetir tools/ocr_cuantizar.py.
+        self.assertIn("quicksnap_origin", line_reader._load(core, settings).get_rt_info())
+        url = line_reader._source(settings)[0]
+        with mock.patch.object(line_reader, "_source", return_value=(url, "otro")), \
+                mock.patch.object(line_reader, "_original", return_value="modelo.onnx"), \
+                mock.patch.object(openvino.Core, "read_model", autospec=True,
+                                  side_effect=openvino.Core.read_model) as read:
+            with self.assertRaises(Exception):      # noqa: B017 - el original aquí no existe
+                line_reader._load(core, settings)
+            self.assertEqual(read.call_args.args[1], "modelo.onnx")
 
 
 class TestPrivacy(unittest.TestCase):

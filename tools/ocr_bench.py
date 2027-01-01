@@ -4,7 +4,7 @@ Dibuja páginas como las de una pantalla (tamaños pequeños, tema claro y
 oscuro, poco contraste, JPEG), las lee y compara letra a letra.
 
     python tools/ocr_bench.py                    # todos los modelos
-    python tools/ocr_bench.py --model v6-small   # uno (así mide bien la memoria)
+    python tools/ocr_bench.py --model v6-tiny   # uno (así mide bien la memoria)
 """
 
 import argparse
@@ -76,13 +76,13 @@ STYLES = [
 ]
 FONTS = [("segoeui.ttf", "DejaVuSans.ttf"), ("arial.ttf", "DejaVuSans.ttf"),
          ("consola.ttf", "DejaVuSansMono.ttf")]
-# nombre -> (tamaño, renglones a la vez; None: los que use la app; 0: por tandas,
-# como viene en RapidOCR)
+# nombre -> (tamaño, a 8 bits, renglones a la vez; None: los que use la app;
+# 0: por tandas, como viene en RapidOCR)
 MODELS = {
-    "v6-small": ("SMALL", None),        # el actual
-    "por tandas": ("SMALL", 0),
-    "2 a la vez": ("SMALL", 2),
-    "v6-tiny": ("TINY", None),
+    "el actual": ("SMALL", True, None),
+    "sin 8 bits": ("SMALL", False, None),
+    "por tandas": ("SMALL", False, 0),
+    "v6-tiny": ("TINY", False, None),
 }
 
 
@@ -174,7 +174,8 @@ def full_screen():
 
 
 def measure(model):
-    size, at_once = MODELS[model]
+    size, light, at_once = MODELS[model]
+    os.environ["QUICKSNAP_OCR_FULL"] = "" if light else "1"
     from rapidocr import ModelType, RapidOCR
     from core import line_reader
     overrides = {f"{stage}.model_type": ModelType[size] for stage in ("Det", "Rec")}

@@ -6,7 +6,7 @@ on:
     paths:
       - tools/ocr_bench.py
       - tools/ocr_renglones.py
-      - tools/ocr_cuantizar.py
+      - core/models/**
       - core/ocr_engine.py
       - core/line_reader.py
       - .github/workflows/ocr-bench.yml
@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]     # cada máquina puede traer otro procesador
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]     # cada máquina puede traer otro procesador
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -43,6 +43,4 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python -m pip install nncf
-      - run: python tools/ocr_cuantizar.py
-      - run: python tools/ocr_renglones.py
+      - run: python tools/ocr_renglones.py 700

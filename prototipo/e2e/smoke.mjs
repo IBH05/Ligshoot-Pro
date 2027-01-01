@@ -272,8 +272,9 @@ try {
     const asked = Date.now();
     await overlay.keyboard.press("t");
     await overlay.getByText("Texto copiado").waitFor({ timeout: 30000 });
+    const took = Date.now() - asked;
     const ahead = system("clipboardtext");
-    check(/weather/i.test(ahead), `lee una zona ya marcada en ${Date.now() - asked} ms: ${ahead.replace(/\s+/g, " ")}`);
+    check(/weather/i.test(ahead), `lee una zona ya marcada en ${took} ms: ${ahead.replace(/\s+/g, " ")}`);
     await overlay.keyboard.press("Escape");
     system("enter");
     await until("la cuarta captura", async () => (await state()).reports.length === 4);

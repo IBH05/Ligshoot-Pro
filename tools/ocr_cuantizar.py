@@ -35,14 +35,12 @@ def main():
     sys.modules["openvino_telemetry"] = types.SimpleNamespace(Telemetry=Silent)
     import nncf
     import openvino as ov
-    from rapidocr.inference_engine.openvino import OpenVINOInferSession
 
-    engine = ocr_engine._build("openvino", detector=False)
-    path, origin = line_reader._model_path(OpenVINOInferSession, engine.cfg.Rec)
+    settings = ocr_engine._build("openvino", detector=False).cfg.Rec
     rng = np.random.default_rng(1)
     latin, asian = fonts(LATIN), fonts(ASIAN)
     images = [sample(rng, latin, asian)[1] for _ in range(300)]
-    model = ov.Core().read_model(path)
+    model = ov.Core().read_model(line_reader._original(settings))
     layers = [op.get_friendly_name() for op in model.get_ordered_ops()
               if op.get_type_name() == "Convolution"]
     light = nncf.quantize(
@@ -54,7 +52,7 @@ def main():
         # 10 % más de renglones con fallos. Elegir entre 18.710 letras (MatMul)
         # no gana velocidad y ocupa más.
         ignored_scope=nncf.IgnoredScope(names=layers[:3], types=["MatMul"]))
-    light.set_rt_info(origin, "quicksnap_origin")
+    light.set_rt_info(line_reader._source(settings)[1], "quicksnap_origin")
     line_reader.LIGHT.parent.mkdir(exist_ok=True)
     ov.save_model(light, line_reader.LIGHT, compress_to_fp16=True)
     print(f"{line_reader.LIGHT}: {line_reader.LIGHT.with_suffix('.bin').stat().st_size >> 20} MB")

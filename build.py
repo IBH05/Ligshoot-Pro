@@ -58,6 +58,7 @@ if __name__ == "__main__":
         "--clean", "--icon", str(write_icon()), "--collect-all", "winrt",
         "--collect-all", "rapidocr", "--collect-all", "ctranslate2",
         "--collect-all", "openvino",
+        "--add-data", f"{ROOT / 'core' / 'models'}{os.pathsep}core/models",
         "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),
         # Opcionales pesados: se quedan fuera del ejecutable base.
