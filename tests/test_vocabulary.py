@@ -15,6 +15,7 @@ class VocabularyTest(unittest.TestCase):
                  "Conflict in the merge: resolve it and make a commit again."),
                 ("Roll back the last release.", "Undo the last version."),
                 ("Roll back to version 2.", "Go back to version 2."),
+                ("Out of memory", "Insufficient memory"),
                 ("Checkout the develop branch.", "Switch to the develop branch.")):
             self.assertEqual(vocabulary.simplify(text, "es"), plain)
 
@@ -24,7 +25,7 @@ class VocabularyTest(unittest.TestCase):
                      "She was afraid to commit to the relationship.", "Commit your time to others.",
                      "The company will release its results on Monday.", "Release date: May 3",
                      "Her latest release topped the charts.", "The car crashed at the corner.",
-                     "The film script was written in 1990.", "The thread of the needle broke."):
+                     "The system ran out of memory.", "The film script was written in 1990.", "The thread of the needle broke."):
             self.assertEqual(vocabulary.simplify(text, "es"), text)
             self.assertEqual(vocabulary.hints(text, "es"), [], text)
 

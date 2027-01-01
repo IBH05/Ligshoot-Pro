@@ -113,8 +113,11 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
   japonesa y cirílica.
 - **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción sobre la región; otra vez,
   vuelve al original. El botón de al lado (**ES**) elige el idioma y traduce; se recuerda
-  para la próxima vez, también en el editor. `Esc` cancela lo que esté en marcha. Sin internet y sin la traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto
-  se deja como está y se avisa.
+  para la próxima vez, también en el editor. `Esc` cancela lo que esté en marcha. Con las
+  traducciones rápida y avanzada descargadas, la rápida sale al momento y la avanzada la va
+  mejorando; mientras tanto ya puedes copiar, guardar o fijar lo que ves. Sin internet y sin la
+  traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto se deja como
+  está y se avisa.
 - **Lens** (`L`): manda la región a Google Lens en el navegador.
 
 `Ctrl+C` copia el texto leído o traducido; sin él, la imagen.
@@ -195,10 +198,12 @@ Hy-MT3 1.8B, un modelo que traduce con más naturalidad y sin límites. Todo ocu
 equipo, tengas internet o no; el texto no sale. El orden al traducir es:
 
 1. Azure, si lo configuraste y no marcaste «siempre sin internet».
-2. La avanzada, si está descargada y encendida. En **Automático** (lo normal) calcula, con la
-   velocidad medida en tu equipo, si tardaría más de unos 12 s; entonces usa la rápida si la
-   tienes y sabe el idioma, y si no Google en línea (salvo con «siempre sin internet»). Con
-   **Siempre** no sale nada más que lo que la avanzada no pueda.
+2. La avanzada, si está descargada y encendida. Entre inglés y español, si también tienes la
+   rápida, va **en dos pasos**: primero se ve la rápida, entera, y cada párrafo se cambia por el
+   de la avanzada en cuanto está. En **Automático** (lo normal) calcula, con la velocidad medida
+   en tu equipo, cuánto tardaría: si pasa de un minuto se queda la rápida. En los demás idiomas,
+   o sin la rápida, si pasa de unos 12 s usa Google en línea (salvo con «siempre sin
+   internet»). Con **Siempre** no sale nada más que lo que la avanzada no pueda.
 3. La de siempre: Google en línea, o la rápida sin internet. También hace lo que la
    avanzada no pueda, y se avisa.
 
@@ -210,7 +215,13 @@ De español a inglés usa la rápida si la tienes: acierta más y es inmediata.
 | menos de 8 GB | ligero (Q3), algo menos preciso | 1 GB | 1,25 GB |
 
 Mientras traduce, cada párrafo aparece sobre la imagen en cuanto está. Con `Esc` o **Cancelar**
-se corta en el acto; el modelo sigue abierto y lo ya traducido no se repite.
+se corta en el acto; el modelo sigue abierto y lo ya traducido no se repite. En el editor, mientras
+se mejora la rápida, **Dejar así** la deja como esté.
+
+Las dos conocen los términos de informática que al pie de la letra salen mal («push your
+changes», «merge conflict», «kill the process»), solo de inglés a español y solo cuando el resto
+de la frase lo indica: «push the button» sigue siendo pulsar un botón. Están en
+`core/vocabulary.py` y se comprueban con `tools/vocabulario_bench.py`.
 
 Al terminar la descarga prueba la tarjeta gráfica y el procesador, y se queda con lo más
 rápido. Traduce varios párrafos a la vez, con prioridad baja para no frenar lo demás, y se

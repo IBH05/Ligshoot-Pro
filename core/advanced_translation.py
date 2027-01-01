@@ -272,7 +272,7 @@ def _tie_to_this_process(process):
 class Server:
     """Un `llama-server` que solo escucha en este equipo y pide una clave al azar."""
 
-    def __init__(self, program, model, gpu="", threads=0, slots=SLOTS, extra=()):
+    def __init__(self, program, model, gpu="", threads=0, reading=0, slots=SLOTS, extra=()):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -285,6 +285,8 @@ class Server:
         command += ["--device", gpu, "-ngl", "99"] if gpu else ["--device", "none"]
         if threads:
             command += ["-t", str(threads)]
+        if reading:     # leer el original aprovecha más hilos que escribir
+            command += ["-tb", str(reading)]
         environment = {**os.environ, "LLAMA_API_KEY": self._key}
         # Las librerías de Visual C++ vienen con el motor empaquetado.
         environment["PATH"] = os.pathsep.join(
@@ -400,9 +402,9 @@ def tune():
     """Mide las opciones de este equipo y guarda la más rápida."""
     size = installed_size()
     logical = os.cpu_count() or 4
-    options = [_plain_setup()]
-    if logical <= 8:
-        options.append({"threads": logical})
+    plain = _plain_setup()
+    # Con pocos núcleos conviene usarlos todos; con muchos, quizá solo al leer.
+    options = [plain, {"threads": logical} if logical <= 8 else {**plain, "reading": logical}]
     options += [{"gpu": device} for device in graphics(_program())[:2]]
     results = [(seconds, setup) for setup in options
                if (seconds := _time_setup(size, setup)) is not None]

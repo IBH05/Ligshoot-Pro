@@ -49,7 +49,7 @@ _RULES = {"es": (
     _rule(r"\bpull requests?\b", "pull request", "pull request", fixes=tuple(
         (f"{many} de {wrong}", right) for wrong in ("retiro", "retirada", "extracción")
         for many, right in (("solicitudes", "pull requests"), ("solicitud", "pull request")))),
-    _rule(r"\bfork(?= (?:this|the|our|my) (?:\w+ )?(?:repo|repository|project)\b)", "fork", "bifurcar"),
+    _rule(r"\bfork(?= (?:this|the|our|my) (?:\w+ )?(?:repo|repository|project)\b)", "fork", "hacer un fork de"),
     _rule(r"\bstar(?= (?:this|the|our|my) (?:\w+ )?(?:repo|repository|project)\b)",
           "star", "dar una estrella a", "give a star to"),
     _rule(r"\bcheck ?out(?= (?:(?:the|a|your|another) )?[\w/.-]+ branch\b)", "checkout", "cambiar a", "switch to"),
@@ -67,6 +67,8 @@ _RULES = {"es": (
     _rule(r"\bcrash(?:es|ed|ing)? (?:on|at|when|while|during) \w+", "crash", "cierre inesperado", when=_SOFTWARE),
     _rule(r"\bkill(?= (?:(?:the|this|that|all|a) )?(?:\w+ )?(?:process(?:es)?|tasks?|jobs?)\b)",
           "kill", "finalizar", "end"),
+    _rule(r"(?<!ran )(?<!run )(?<!running )\bout of memory\b", "out of memory", "memoria insuficiente",
+          "insufficient memory"),
     _rule(r"\bscripts?\b", "script", "script", fixes=(
         ("guiones", "scripts"), ("guión", "script"), ("guion", "script")),
           when=r"\b(?:runs?|running|execut\w+|files?|install\w*|shell|python|bash|powershell|commands?|servers?|"

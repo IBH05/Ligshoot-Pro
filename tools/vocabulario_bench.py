@@ -54,9 +54,9 @@ AJUSTE = [
     ("Enter your API key to continue.", r"(clave|llave) (de )?(la )?API"),
     ("Roll back the last release.", r"(revierte|revertir|deshac|vuelve|deshaz)\w*.*versión"),
     ("Deploy the new version to production.", r"(despl[ie]|implement|public)\w*.*producción"),
-    ("The script runs every night.", r"\bscript\b.*ejecuta"),
+    ("The script runs every night.", r"\bscript\b.*(ejecuta|funciona|corre)"),
     ("Clear the cache and reload the page.", r"(borra|limpi|vací|elimin)\w*.*caché.*(recarga|vuelve a cargar|actualiza)"),
-    ("Checkout the develop branch.", r"(cambia|ve|pasa|checkout|extrae)\w*.*\brama\b"),
+    ("Checkout the develop branch.", r"(cambi[ae]|ve|pas[ae]|checkout|extra[ei])\w*.*\brama\b"),
     ("Out of memory: the process was terminated.", r"(sin memoria|memoria (insuficiente|agotada)|falta de memoria)"),
     ("Drag and drop your files here.", r"arrastra y (suelta|coloca)"),
     # Trampas
