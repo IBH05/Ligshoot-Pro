@@ -26,9 +26,10 @@ import time
 import urllib.request
 import zipfile
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+from core import stopping
 from core.settings import data_dir
 
 log = logging.getLogger(__name__)
@@ -308,6 +309,7 @@ class Server:
             command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, env=environment, creationflags=flags)
         self._job = _tie_to_this_process(self.process)
+        self._asking = set()
 
     # Sin proxy: es este mismo equipo.
     _open = staticmethod(urllib.request.build_opener(urllib.request.ProxyHandler({})).open)
@@ -328,12 +330,27 @@ class Server:
     def ask(self, content, limit, timeout):
         body = {"messages": [{"role": "user", "content": content}],
                 "temperature": 0, "max_tokens": limit}
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/v1/chat/completions", json.dumps(body).encode(),
-            {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
-        with self._open(request, timeout=max(1, timeout)) as response:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=max(1, timeout))
+        self._asking.add(connection)
+        try:
+            connection.request("POST", "/v1/chat/completions", json.dumps(body).encode(), {
+                "Content-Type": "application/json", "Authorization": f"Bearer {self._key}"})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise OSError(f"respuesta {response.status}")
             choice = json.load(response)["choices"][0]
+        finally:
+            self._asking.discard(connection)
+            connection.close()
         return choice["message"]["content"].strip() if choice["finish_reason"] == "stop" else ""
+
+    def hang_up(self):
+        """Corta lo que se esté pidiendo: al perder la conexión, deja de generar."""
+        for connection in list(self._asking):
+            try:
+                connection.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):   # ya había terminado
+                pass
 
     def alive(self):
         return self.process.poll() is None
@@ -537,7 +554,8 @@ def _credible(source, result):
 def _ask_all(server, texts, target, deadline, advance=None):
     """Las traducciones, varias a la vez; None donde no se pudo.
 
-    `advance(i, traducción)` se llama en este hilo según van llegando.
+    `advance(i, traducción)` se llama en este hilo según van llegando. Si se
+    cancela, no espera a las que están a medias.
     """
     def one(text):
         parts = []
@@ -548,7 +566,7 @@ def _ask_all(server, texts, target, deadline, advance=None):
             dense = sum(c >= "\u3000" for c in piece)
             try:
                 result = server.ask(prompt(piece, target), 40 + len(piece) // 2 + 3 * dense, left)
-            except (OSError, ValueError, KeyError) as exc:
+            except (OSError, ValueError, KeyError, http.client.HTTPException) as exc:
                 log.warning("Traducción avanzada: %s", type(exc).__name__)
                 return None
             if not _credible(piece, result):
@@ -556,15 +574,26 @@ def _ask_all(server, texts, target, deadline, advance=None):
             parts.append(" ".join(result.split()))
         return " ".join(parts)
 
-    with ThreadPoolExecutor(SLOTS) as pool:
+    pool = ThreadPoolExecutor(SLOTS)
+    try:
         jobs = {pool.submit(one, text): i for i, text in enumerate(texts)}
         results = [None] * len(texts)
-        for job in as_completed(jobs):
-            i = jobs[job]
-            results[i] = job.result()
-            if advance:
-                advance(i, results[i])
+        waiting = set(jobs)
+        while waiting:
+            done, waiting = wait(waiting, 0.1, FIRST_COMPLETED)
+            stopping.check()
+            for job in done:
+                i = jobs[job]
+                results[i] = job.result()
+                if advance:
+                    advance(i, results[i])
         return results
+    except stopping.Stopped:
+        pool.shutdown(wait=False, cancel_futures=True)      # primero, que no empiecen más
+        server.hang_up()
+        raise
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _known(texts, target):
@@ -609,15 +638,18 @@ def translate(texts, target="es", budget=BUDGET, advance=None):
     found = _known(texts, target)
     tell(found)
     pending = [text for text in dict.fromkeys(texts) if text not in found]
+
+    def arrived(i, result):
+        found[pending[i]] = result
+        if result:              # se recuerda ya: aunque se cancele, no se repite
+            _cache[target, pending[i]] = result
+            if len(_cache) > CACHE_SIZE:
+                _cache.popitem(last=False)
+        tell({pending[i]: result})
+
     if pending:
         deadline = time.monotonic() + budget
         with _lock:
-            results = _ask_all(_running(), pending, target, deadline,
-                               lambda i, result: tell({pending[i]: result}))
-        for text, result in zip(pending, results):
-            found[text] = result
-            if result:
-                _cache[target, text] = result
-        while len(_cache) > CACHE_SIZE:
-            _cache.popitem(last=False)
+            stopping.check()
+            _ask_all(_running(), pending, target, deadline, arrived)
     return [found[text] for text in texts]

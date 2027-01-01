@@ -1088,13 +1088,21 @@ async fn text_engine(
             let error = answer.json["error"]
                 .as_str()
                 .unwrap_or("Falló el motor de texto");
-            log::write(&format!("motor ({order}): {error}"));
+            if answer.json["stopped"] != true {
+                log::write(&format!("motor ({order}): {error}"));
+            }
             return Err(error.to_owned());
         }
         Ok(tauri::ipc::Response::new(engine::pack(&answer)))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Corta una petición a `text_engine`, por el `id` que llevaba.
+#[tauri::command]
+async fn text_cancel(app: AppHandle, id: String) {
+    app.state::<engine::Shared>().cancel(&id);
 }
 
 /// `shot://<id>/<monitor>` es el fondo del overlay; `shot://full/<id>` y
@@ -1242,6 +1250,7 @@ fn main() {
             history_image_save,
             export,
             text_engine,
+            text_cancel,
             cloud::cloud_get,
             cloud::cloud_set,
             cloud::cloud_reset_usage,

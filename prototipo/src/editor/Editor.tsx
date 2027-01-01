@@ -10,7 +10,7 @@ import {
 import { render } from "./render";
 import { loadStyle, saveStyle } from "./style";
 import { load, store, type Translation, type Work, type Block, seal } from "./persist";
-import { advancedRequest, askEngine, type Halfway } from "./engine";
+import { advancedRequest, askEngine, CANCELLED, LANGUAGES, savedLanguage, saveLanguage, type Halfway } from "./engine";
 import { Offline } from "./Offline";
 import { everything, position as textAt, rects, selectedText, wordAt, type Line, type Range, links } from "./textlayer";
 import "./editor.css";
@@ -33,7 +33,6 @@ const TOOLS: [Tool, string, string][] = [
   ["crop", "c", "Recortar (Enter aplica)"],
   ["text-select", "o", "Seleccionar el texto de la imagen"],
 ];
-const LANGUAGES = [["es", "Español"], ["en", "Inglés"], ["fr", "Francés"], ["de", "Alemán"], ["it", "Italiano"], ["pt", "Portugués"]];
 const ZOOM_STEP = 1.2;
 const COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#0a84ff", "#bf5af2", "#ffffff", "#111111"];
 const CLICK_TOOLS = new Set<Tool>(["select", "text", "step"]);
@@ -85,7 +84,10 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [range, setRange] = useState<Range | null>(null);
   const [busy, setBusy] = useState("");
   const [partial, setPartial] = useState<Halfway | null>(null);
-  const [target, setTarget] = useState("es");
+  const [target, setTarget] = useState(savedLanguage);
+  // La traducción en marcha, para poder cortarla.
+  const [running, setRunning] = useState<AbortController | null>(null);
+  useEffect(() => () => running?.abort(), [running]); // también al salir del editor
   const [offline, setOffline] = useState(() => localStorage.getItem("offline") === "1");
   const [panel, setPanel] = useState(false);
   const [hovered, setHovered] = useState<Block | null>(null);
@@ -294,20 +296,23 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       if (known !== history.doc.translation) show(known);
       return;
     }
+    const controller = new AbortController();
+    setRunning(controller);
     setBusy("Traduciendo…");
     try {
       const found = await askEngine({ cmd: "translate", target, offline, advanced: advancedRequest() },
         [base, readable(base)], (next) => {
           setPartial(next);
           setBusy(`Traduciendo… ${next.done} de ${next.total}`);
-        });
+        }, controller.signal);
       setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
       show(translations.length);
       setTool("text-select");
       if (found.notice) setNotice(found.notice);
     } catch (error) {
-      setNotice(String(error));
+      setNotice(error === CANCELLED ? "Traducción cancelada" : String(error));
     } finally {
+      setRunning(null);
       setPartial(null);
       setBusy("");
     }
@@ -612,7 +617,8 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       } else if (event.key === "Delete" || event.key === "Backspace") {
         remove();
       } else if (event.key === "Escape") {
-        if (cropping) setCropping(null);
+        if (running) running.abort();
+        else if (cropping) setCropping(null);
         else if (selected !== null) setSelected(null);
         else onBack();
       } else {
@@ -696,6 +702,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         <select value={target} aria-label="Idioma" disabled={!!busy}
           onChange={(e) => {
             setTarget(e.target.value);
+            saveLanguage(e.target.value);
             // Con la traducción a la vista, cambiar de idioma la rehace.
             if (history.doc.translation !== null) void translate(e.target.value);
           }}>
@@ -840,7 +847,12 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           ))}
         </div>
       )}
-      {(busy || notice) && <p className="toast" role="status">{busy || notice}</p>}
+      {(busy || notice) && (
+        <p className="toast" role="status">
+          {busy || notice}
+          {running && <button onClick={() => running.abort()} title="Esc">Cancelar</button>}
+        </p>
+      )}
     </div>
   );
 }

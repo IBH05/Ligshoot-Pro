@@ -26,9 +26,14 @@ TEXTS = ["The weather is very nice today and the garden looks beautiful.",
          "He finally got the hang of it after a couple of tries."]
 
 
-def picture():
-    image = np.full((420, 1200, 4), 255, np.uint8)
-    for row, text in enumerate(TEXTS):
+LONG = [f"The {thing} number {i} could not be delivered because nobody was at home on {day}."
+        for i, (thing, day) in enumerate([(t, d) for t in ("package", "letter", "invoice", "parcel", "contract")
+                                          for d in ("Monday", "Tuesday", "Friday", "Sunday")], 1)]
+
+
+def picture(texts):
+    image = np.full((20 + 100 * len(texts), 1400, 4), 255, np.uint8)
+    for row, text in enumerate(texts):
         cv2.putText(image, text, (30, 60 + row * 100), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
                     (0, 0, 0, 255), 2, cv2.LINE_AA)
     return image
@@ -56,9 +61,12 @@ def main():
 
     partials = []
 
-    def ask(request, payload=b""):
+    def send(request, payload=b""):
         motor.stdin.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n" + payload)
         motor.stdin.flush()
+
+    def ask(request, payload=b"", arrived=lambda: None):
+        send(request, payload)
         partials.clear()
         while True:
             response = json.loads(motor.stdout.readline())
@@ -66,8 +74,9 @@ def main():
             if not response.get("partial"):
                 return response
             partials.append((time.monotonic(), response["done"], response["total"]))
+            arrived()
 
-    image = picture()
+    image = picture(TEXTS)
     height, width = image.shape[:2]
 
     def translate(label, target="es", advanced="always"):
@@ -96,6 +105,23 @@ def main():
     check(partials, "va enseñando los párrafos")
     translate("automático", "it", "auto")
     check(servers() == 1, "un solo servidor abierto")
+
+    # Cancelar con mucho texto: al llegar el primer párrafo ya no se quiere el resto.
+    page, asked = picture(LONG), []
+
+    def cancel():
+        if not asked:
+            asked.append(time.monotonic())
+            send({"cmd": "cancel", "id": "larga"})
+
+    answer = ask({"cmd": "translate", "id": "larga", "width": page.shape[1], "height": page.shape[0],
+                  "target": "es", "offline": True, "advanced": "always", "progress": True},
+                 page.tobytes() * 2, cancel)
+    took = time.monotonic() - asked[0] if asked else -1
+    print(f"dato  cancelar: {took:.1f} s · {answer}")
+    check(answer.get("stopped") and 0 <= took < 2, "cancelar responde enseguida")
+    translate("justo después de cancelar", "de")
+    check(servers() == 1, "el modelo sigue abierto")
 
     motor.kill()            # como hace la app al cerrarlo por inactividad
     motor.wait()

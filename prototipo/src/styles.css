@@ -65,6 +65,15 @@ body.overlay { background: #000; overflow: hidden; }
   border: 1px solid #ffffff1c; border-radius: 14px; box-shadow: 0 12px 40px #0009;
   animation: pop 0.14s ease-out;
 }
+.toolbar .language { position: relative; display: flex; }
+.toolbar .language > button { padding-inline: 6px; font-size: 12px; color: var(--muted); }
+.toolbar [role="menu"] {
+  position: absolute; top: calc(100% + 12px); right: 0; display: flex; flex-direction: column; padding: 6px;
+  background: #171a22; border: 1px solid #ffffff1c; border-radius: 12px; box-shadow: 0 12px 40px #0009;
+}
+.toolbar [role="menu"].up { top: auto; bottom: calc(100% + 12px); }
+.toolbar [role="menu"] button { justify-content: flex-start; text-align: left; }
+.toolbar [role="menu"] .active { background: var(--accent); color: #fff; }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 
 /* historial */

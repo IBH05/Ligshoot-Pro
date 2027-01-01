@@ -296,6 +296,47 @@ class MotorTest(unittest.TestCase):
                 blocks, "es", True, progress=lambda ready, done, total: shown.append((len(ready), done, total)))
         self.assertEqual(shown, [(8, 8, 20), (16, 16, 20), (20, 20, 20)])
 
+    def test_cancelling_does_not_wait_and_keeps_what_was_done(self):
+        """Con un servidor de verdad que tarda: se corta la conexión."""
+        advanced._cache.clear()
+        dropped, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                asked = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if "slow" in asked:
+                    self.connection.settimeout(10)
+                    if self.connection.recv(1) == b"":     # colgaron
+                        dropped.set()
+                    return
+                body = json.dumps({"choices": [{"message": {"content": "hecho"}, "finish_reason": "stop"}]})
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_):
+                pass
+
+        stop = threading.Event()
+        motor.stopping.listen(stop)
+        self.addCleanup(motor.stopping.listen, None)
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http_server:
+            threading.Thread(target=http_server.serve_forever, daemon=True).start()
+            server = advanced.Server.__new__(advanced.Server)
+            server.port, server._key, server._asking = http_server.server_port, "x", set()
+            with mock.patch.object(advanced, "_running", return_value=server):
+                begun = time.monotonic()
+                with self.assertRaises(motor.stopping.Stopped):
+                    advanced.translate(["quick one", *(f"slow {i}" for i in range(9))],
+                                       advance=lambda *_: stop.set())
+                self.assertLess(time.monotonic() - begun, 3)
+                self.assertTrue(dropped.wait(3), "el servidor debe notar que ya no se espera")
+                stop.clear()
+                self.assertEqual(advanced.translate(["quick one", "another"]), ["hecho", "hecho"])
+            http_server.shutdown()
+
     def test_progress_sends_only_what_changed(self):
         base = np.full((200, 400, 3), 255, np.uint8)
         blocks = []

@@ -32,6 +32,15 @@ export interface Models {
   };
 }
 
+export const LANGUAGES = [
+  ["es", "Español"], ["en", "Inglés"], ["fr", "Francés"],
+  ["de", "Alemán"], ["it", "Italiano"], ["pt", "Portugués"],
+];
+/** A qué idioma se tradujo la última vez, en la captura o en el editor. */
+export const savedLanguage = () =>
+  LANGUAGES.find(([code]) => code === localStorage.getItem("language"))?.[0] ?? "es";
+export const saveLanguage = (code: string) => localStorage.setItem("language", code);
+
 /** Cuándo usar la avanzada; sin descargar, el motor lo ignora. */
 export type AdvancedMode = "auto" | "always" | "off";
 export const advancedMode = (): AdvancedMode => {
@@ -67,17 +76,24 @@ function patched(under: HTMLCanvasElement, buffer: ArrayBuffer): Halfway {
   return { image, done: json.done, total: json.total };
 }
 
-/** Manda una petición al motor de Python. La respuesta: longitud, JSON y, si hay, imagen. */
+/** Con esto falla lo que se cancela. */
+export const CANCELLED = "Cancelado";
+
+/** Manda una petición al motor de Python. La respuesta: longitud, JSON y, si hay, imagen.
+ *  Al cancelar con `signal` falla en el acto y el motor deja lo que estuviera haciendo. */
 export async function askEngine<T = Reply>(
   request: Record<string, unknown>,
   images: HTMLCanvasElement[] = [],
   onProgress?: (partial: Halfway) => void,
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) throw CANCELLED;
+  const id = crypto.randomUUID();
   const parts = images.map((c) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data);
   const body = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   parts.reduce((offset, part) => (body.set(part, offset), offset + part.length), 0);
   const { width, height } = images[0] ?? { width: 0, height: 0 };
-  const headers: Record<string, string> = { request: JSON.stringify({ ...request, width, height }) };
+  const headers: Record<string, string> = { request: JSON.stringify({ ...request, id, width, height }) };
   let finished = false;
   if (onProgress) {
     let shown = images[0];
@@ -89,7 +105,16 @@ export async function askEngine<T = Reply>(
     });
     headers.progress = channel.toJSON();
   }
-  const answer = await invoke<ArrayBuffer>("text_engine", body, { headers }).finally(() => (finished = true));
+  const cancelled = new Promise<never>((_, fail) => signal?.addEventListener("abort", () => {
+    if (finished) return;
+    finished = true;
+    void invoke("text_cancel", { id });
+    fail(CANCELLED);
+  }));
+  const answer = await Promise.race([
+    invoke<ArrayBuffer>("text_engine", body, { headers }).finally(() => (finished = true)),
+    cancelled,
+  ]);
   const { json, pixels } = unpack(answer) as { json: T; pixels: Uint8ClampedArray<ArrayBuffer> };
   let image: HTMLCanvasElement | null = null;
   if (pixels.length) {

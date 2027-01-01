@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { colorFor, COLORS, finish, lensRegion, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
+import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
@@ -45,10 +46,14 @@ export function Overlay({ index }: { index: number }) {
   const [busy, setBusy] = useState("");
   // La traducción a medias, mientras llegan los párrafos.
   const [partial, setPartial] = useState<HTMLCanvasElement | null>(null);
+  const [language, setLanguage] = useState(savedLanguage);
+  const [menu, setMenu] = useState(false);
+  // Lo que está en marcha, para poder cortarlo.
+  const work = useRef<{ what: Quick; stop: AbortController } | null>(null);
   // Cada petición lleva su número: si la región cambia, la respuesta se descarta.
   const turn = useRef(0);
   // Lo que las teclas necesitan saber, siempre al día.
-  const now = useRef({ items, tool, rect: null as Rect | null, result, busy });
+  const now = useRef({ items, tool, rect: null as Rect | null, result, busy, language, menu });
   // El monitor como lienzo: de él salen los píxeles de lo que se dibuja.
   const base = useRef<HTMLCanvasElement | null>(null);
 
@@ -57,8 +62,12 @@ export function Overlay({ index }: { index: number }) {
     if (rect && !busy) void finish(rect, items, save, pin, result?.image).catch((error) => setProblem(String(error)));
   }
 
+  /** Suelta lo leído o traducido y corta lo que esté en marcha. */
   function forget() {
     turn.current++;
+    work.current?.stop.abort();
+    work.current = null;
+    setMenu(false);
     setResult(null);
     setPartial(null);
     setBusy("");
@@ -71,36 +80,54 @@ export function Overlay({ index }: { index: number }) {
     );
   }
 
+  /** Elegir idioma traduce, aunque ya haya una traducción a la vista o en marcha. */
+  function speak(code: string) {
+    setMenu(false);
+    setLanguage(code);
+    saveLanguage(code);
+    if (work.current && work.current.what !== "translate") return;
+    forget();
+    now.current = { ...now.current, language: code, result: null, busy: "" };
+    void quick("translate");
+  }
+
   async function quick(what: Quick) {
-    const { items, rect, result, busy } = now.current;
+    const { items, rect, result, busy, language } = now.current;
     if (!rect || busy) return;
     const mine = ++turn.current;
     const offline = localStorage.getItem("offline") === "1";
     setProblem("");
-    setBusy(what === "read" ? "Leyendo el texto…" : what === "translate" ? "Traduciendo al español…" : "Abriendo Google Lens…");
+    const stop = new AbortController();
+    const { signal } = stop;
+    work.current = { what, stop };
+    const translating = `Traduciendo al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()}…`;
+    setMenu(false);
+    setBusy(what === "read" ? "Leyendo el texto… · Esc cancela"
+      : what === "translate" ? `${translating} · Esc cancela` : "Abriendo Google Lens…");
     now.current.busy = what; // una tecla repetida no lo pide dos veces
     try {
       if (what === "lens") {
         await lensRegion(rect, items, result?.image);
         if (mine === turn.current) void invoke("cancel");
       } else if (what === "read") {
-        const found = await readRegion(rect, items, offline);
+        const found = await readRegion(rect, items, offline, signal);
         if (mine !== turn.current) return;
         if (!found.text) return setProblem("No se detectó texto");
         await navigator.clipboard.writeText(found.text);
         setResult({ text: found.text, notice: found.notice || "Texto copiado" });
       } else {
-        const found = await translateRegion(rect, items, offline, ({ image, done, total }) => {
+        const found = await translateRegion(rect, items, language, offline, ({ image, done, total }) => {
           if (mine !== turn.current) return;
           setPartial(image);
-          setBusy(`Traduciendo al español… ${done} de ${total}`);
-        });
+          setBusy(`${translating} ${done} de ${total} · Esc cancela`);
+        }, signal);
         if (mine === turn.current) setResult(found);
       }
     } catch (error) {
       if (mine === turn.current) setProblem(String(error));
     } finally {
       if (mine === turn.current) {
+        work.current = null;
         setBusy("");
         setPartial(null);
       }
@@ -162,7 +189,8 @@ export function Overlay({ index }: { index: number }) {
         void invoke("arrow", { dx: step[0] * far, dy: step[1] * far, resize: event.shiftKey });
       } else if (event.key === "Escape") {
         // Un paso cada vez: deja la herramienta, suelta la región y cierra.
-        if (now.current.result || now.current.busy) forget();
+        if (now.current.menu) setMenu(false);
+        else if (now.current.result || now.current.busy) forget();
         else if (now.current.tool) setTool(null);
         else void (pending.current ? invoke("choose", { what: "none" }) : invoke("cancel"));
       } else if (event.key === "Enter") {
@@ -269,7 +297,7 @@ export function Overlay({ index }: { index: number }) {
   });
 
   pending.current = !!selection?.pending;
-  now.current = { items, tool, rect: selection?.pending ? selection.rect : null, result, busy };
+  now.current = { items, tool, rect: selection?.pending ? selection.rect : null, result, busy, language, menu };
 
   // La parte de la región que cae en este monitor, en sus píxeles.
   const region = selection?.rect;
@@ -366,6 +394,7 @@ export function Overlay({ index }: { index: number }) {
           event.currentTarget.setPointerCapture(event.pointerId);
         }
         if (event.button !== 0) return;
+        if (menu) return setMenu(false);
         if (tool && selection?.pending) return draw(event);
         if (items.length || result || busy) return; // así, la región solo se suelta con Esc
         pressed.current = true;
@@ -500,10 +529,30 @@ export function Overlay({ index }: { index: number }) {
           <button
             onClick={() => (translated ? forget() : void quick("translate"))}
             disabled={!!busy}
-            title="Traducir al español (Ctrl+Z)"
+            title={`Traducir al ${LANGUAGES.find(([code]) => code === language)![1].toLowerCase()} (Ctrl+Z)`}
           >
             {translated ? "Original" : "Traducir"}
           </button>
+          <span className="language">
+            <button
+              aria-haspopup="menu" aria-expanded={menu} aria-label="Idioma de la traducción"
+              title="Idioma de la traducción" onClick={() => setMenu(!menu)}
+            >
+              {language.toUpperCase()} ▾
+            </button>
+            {menu && (
+              <span role="menu" className={box.top + box.height + 290 > innerHeight ? "up" : ""}>
+                {LANGUAGES.map(([code, name]) => (
+                  <button
+                    key={code} role="menuitemradio" aria-checked={code === language}
+                    className={code === language ? "active" : ""} onClick={() => speak(code)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </span>
+            )}
+          </span>
           <button onClick={() => void quick("lens")} disabled={!!busy} title="Buscar la imagen con Google Lens (L)">
             Lens
           </button>

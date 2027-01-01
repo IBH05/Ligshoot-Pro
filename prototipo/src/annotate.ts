@@ -50,17 +50,21 @@ function annotated(image: HTMLCanvasElement, rect: Rect, items: Item[]) {
 }
 
 /** Lee el texto de la región sin abrir el editor ni guardar nada. */
-export async function readRegion(rect: Rect, items: Item[], offline: boolean) {
+export async function readRegion(rect: Rect, items: Item[], offline: boolean, signal: AbortSignal) {
   const covered = annotated(await regionImage(rect), rect, items.filter(hides));
-  const found = await askEngine({ cmd: "ocr", offline }, [covered]);
+  const found = await askEngine({ cmd: "ocr", offline }, [covered], undefined, signal);
   return { text: plain(found.lines), notice: found.notice };
 }
 
-/** La región con su texto traducido al español dibujado encima. */
-export async function translateRegion(rect: Rect, items: Item[], offline: boolean, onProgress: (partial: Halfway) => void) {
+/** La región con su texto traducido a `target` dibujado encima. */
+export async function translateRegion(
+  rect: Rect, items: Item[], target: string, offline: boolean,
+  onProgress: (partial: Halfway) => void, signal: AbortSignal,
+) {
   const image = await regionImage(rect);
   const covered = annotated(image, rect, items.filter(hides));
-  const found = await askEngine({ cmd: "translate", target: "es", offline, advanced: advancedRequest() }, [image, covered], onProgress);
+  const request = { cmd: "translate", target, offline, advanced: advancedRequest() };
+  const found = await askEngine(request, [image, covered], onProgress, signal);
   return { text: plain(found.lines), image: found.image!, notice: found.notice };
 }
 

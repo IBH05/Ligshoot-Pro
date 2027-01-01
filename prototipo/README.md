@@ -96,8 +96,9 @@ En la misma barra, sin abrir el editor ni añadir nada al historial:
 
 - **Leer texto** (`T`): copia el texto y lo muestra al lado. Lee letra latina, china,
   japonesa y cirílica.
-- **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción al español sobre la región;
-  otra vez, vuelve al original. Sin internet y sin la traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto
+- **Traducir** (`Ctrl+Z` sin dibujos): dibuja la traducción sobre la región; otra vez,
+  vuelve al original. El botón de al lado (**ES ▾**) elige el idioma y traduce; se recuerda
+  para la próxima vez, también en el editor. `Esc` cancela lo que esté en marcha. Sin internet y sin la traducción avanzada solo se traduce desde inglés; lo que esté en otro alfabeto
   se deja como está y se avisa.
 - **Lens** (`L`): manda la región a Google Lens en el navegador.
 
@@ -189,7 +190,8 @@ De español a inglés usa la rápida si la tienes: acierta más y es inmediata.
 | 8 GB o más | normal (Q4) | 1,4 GB | 1,6 GB |
 | menos de 8 GB | ligero (Q3), algo menos preciso | 1 GB | 1,25 GB |
 
-Mientras traduce, cada párrafo aparece sobre la imagen en cuanto está.
+Mientras traduce, cada párrafo aparece sobre la imagen en cuanto está. Con `Esc` o **Cancelar**
+se corta en el acto; el modelo sigue abierto y lo ya traducido no se repite.
 
 Al terminar la descarga prueba la tarjeta gráfica y el procesador, y se queda con lo más
 rápido. Traduce varios párrafos a la vez, con prioridad baja para no frenar lo demás, y se

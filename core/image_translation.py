@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from core import offline_translation, translator
+from core import offline_translation, stopping, translator
 
 _LITERAL = re.compile(r"https?://\S+|www\.\S+|[A-Za-z]:\\\S*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
@@ -113,6 +113,7 @@ def translate_texts(texts, target, offline, notices, advance=None):
     batches = [(foreign, indexes[i:i + size]) for (foreign, _), indexes in groups.items()
                for i in range(0, len(indexes), size)]
     for foreign, indexes in batches:
+        stopping.check()
         batch = [texts[i] for i in indexes]
         try:
             found = translator.translate("\n".join(batch), target, offline).split("\n")

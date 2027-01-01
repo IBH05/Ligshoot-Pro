@@ -7,6 +7,7 @@ de `bytes` bytes (imágenes RGBA); cada respuesta, igual.
 import json
 import logging
 import os
+import queue
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
 from core import (advanced_translation, azure, image_translation, ocr_engine,  # noqa: E402
-                  offline_translation, privacy, translator)
+                  offline_translation, privacy, stopping, translator)
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
@@ -145,6 +146,7 @@ def _advanced(texts, target, offline, notices, advance=None):
     # De español a inglés, OPUS-MT acierta más y es inmediato.
     quick = target == "en" and offline_translation.installed("en")
     for i, text in enumerate(texts):
+        stopping.check()
         if quick and advanced_translation.language_of(text) == "es":
             results[i] = offline_translation.translate(text, "en")
             if advance:
@@ -261,6 +263,7 @@ def handle(request, payload, send=None):
         if likely and not cloud.get("translate"):
             threading.Thread(target=advanced_translation.warm, daemon=True).start()
         found = _read(visible, cloud, notices)
+        stopping.check()
         blocks = image_translation.group_blocks(found["segments"])
         if not blocks:
             raise RuntimeError("No se detectó texto")
@@ -268,6 +271,7 @@ def handle(request, payload, send=None):
                              advanced, Progress(base, send) if send and request.get("progress") else None)
         if not changed:
             raise RuntimeError(" · ".join(notices) or "No hay nada que traducir a ese idioma")
+        stopping.check()
         placed = ([], [])
         image = translate_render.render(base, changed, placed)
         areas = [QRectF(*block.box) for block in changed]
@@ -287,6 +291,66 @@ def handle(request, payload, send=None):
     raise ValueError(f"Orden desconocida: {command}")
 
 
+class Inbox:
+    """Lee las peticiones en otro hilo, para enterarse de un «cancelar» a tiempo.
+
+    `cancel` lleva el `id` de la petición y no tiene respuesta propia: la da la
+    petición cancelada. Puede llegar antes que ella.
+    """
+
+    def __init__(self, source):
+        self._source = source
+        self._waiting = queue.Queue()
+        self._lock = threading.Lock()
+        self._current, self._cancelled = None, set()
+        self.stop = threading.Event()
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self):
+        try:
+            while line := self._source.readline():
+                try:
+                    request = json.loads(line)
+                    size = int(request.get("bytes", 0))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    self._waiting.put((exc, b""))
+                    continue
+                if not 0 <= size <= MAX_BYTES:
+                    return      # sin saber cuánto leer no se puede seguir
+                payload = self._source.read(size)
+                if len(payload) != size:
+                    return
+                if request.get("cmd") == "cancel":
+                    self._cancel(request.get("id"))
+                else:
+                    self._waiting.put((request, payload))
+        finally:
+            self._waiting.put(None)
+
+    def _cancel(self, name):
+        with self._lock:
+            self._cancelled.add(name)
+            if name == self._current:
+                self.stop.set()
+
+    def take(self):
+        """(petición, bytes), o None cuando se cierra la entrada."""
+        item = self._waiting.get()
+        name = item[0].get("id") if item and isinstance(item[0], dict) else None
+        with self._lock:
+            self._current = name
+            if name is not None and name in self._cancelled:
+                self.stop.set()
+            else:
+                self.stop.clear()
+        return item
+
+    def done(self):
+        with self._lock:
+            self._cancelled.discard(self._current)
+            self._current = None
+
+
 def serve(source, sink):
     """Atiende peticiones hasta que se cierre la entrada."""
     def send(response, data):
@@ -295,33 +359,56 @@ def serve(source, sink):
         sink.write(data)
         sink.flush()
 
-    while line := source.readline():
-        payload = b""
+    inbox = Inbox(source)
+    stopping.listen(inbox.stop)
+    while item := inbox.take():
+        request, payload = item
+        del item                # la imagen no se guarda hasta la siguiente
         try:
-            request = json.loads(line)
-            size = int(request.get("bytes", 0))
-            if not 0 <= size <= MAX_BYTES:
-                return      # sin saber cuánto leer no se puede seguir
-            payload = source.read(size)
-            if len(payload) != size:
-                return
+            if isinstance(request, Exception):
+                raise request
+            stopping.check()
             response, data = handle(request, payload, send)
             response["ok"] = True
+        except stopping.Stopped as exc:
+            response, data = {"ok": False, "stopped": True, "error": str(exc)}, b""
         except Exception as exc:  # noqa: BLE001 - se muestra al usuario
             log.exception("Falló una petición")
             response, data = {"ok": False, "error": str(exc)}, b""
+        inbox.done()
+        del payload
         send(response, data)
+
+
+def _take_input():
+    """El canal de entrada, apartado de la entrada estándar del proceso.
+
+    En Windows, con un hilo esperando en ella, cargar una librería que la
+    consulte se queda colgado: a la vista de todos queda una vacía.
+    """
+    source = os.fdopen(os.dup(0), "rb")
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
+    if sys.platform == "win32":
+        import ctypes
+        import msvcrt
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.SetStdHandle.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        kernel.SetStdHandle(0xFFFF_FFF6, msvcrt.get_osfhandle(0))     # STD_INPUT_HANDLE
+    return source
 
 
 def main():
     # La salida estándar es el canal: lo que impriman las librerías va a errores.
+    source = _take_input()
     sink = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     app = QGuiApplication.instance() or QGuiApplication([])  # fuentes para dibujar
     from utils.logs import setup_logging
     setup_logging()
-    serve(sys.stdin.buffer, sink)
+    serve(source, sink)
     del app
 
 

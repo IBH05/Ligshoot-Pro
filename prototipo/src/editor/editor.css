@@ -51,6 +51,7 @@
   position: fixed; bottom: 52px; left: 50%; transform: translateX(-50%); max-width: 90%;
   font-size: 13px; background: #14161cf0; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px;
 }
+.toast button { margin-left: 12px; padding: 3px 9px; font-size: 12px; border: 1px solid var(--line); }
 .editor footer {
   grid-area: foot; display: flex; align-items: center; gap: 6px; padding: 4px 14px; font-size: 12px; color: var(--muted);
   border-top: 1px solid var(--line); background: var(--card);
