@@ -287,14 +287,20 @@ class MotorTest(unittest.TestCase):
             self.assertEqual(advanced.estimate(["Save"], "es"), 0)
 
     def test_a_batch_is_shown_whole(self):
-        blocks = [image_translation.Block([(f"The garden number {i} is closed", (0, i * 20, 90, 18))])
-                  for i in range(20)]
-        shown = []
-        with mock.patch.object(image_translation.translator, "translate",
-                               side_effect=lambda text, *_: "\n".join("ES " + t for t in text.split("\n"))):
-            image_translation.translate_blocks(
-                blocks, "es", True, progress=lambda ready, done, total: shown.append((len(ready), done, total)))
-        self.assertEqual(shown, [(8, 8, 20), (16, 16, 20), (20, 20, 20)])
+        def shown(text, count=20):
+            blocks = [image_translation.Block([(f"{i} {text}", (0, i * 20, 90, 18))])
+                      for i in range(count)]
+            seen = []
+            with mock.patch.object(image_translation.translator, "translate",
+                                   side_effect=lambda text, *_: "\n".join("ES " + t for t in text.split("\n"))):
+                image_translation.translate_blocks(
+                    blocks, "es", True,
+                    progress=lambda ready, done, total: seen.append((len(ready), done, total)))
+            return seen
+
+        self.assertEqual(shown("The garden is closed for repairs. " * 5), [(8, 8, 20), (16, 16, 20), (20, 20, 20)])
+        # Las etiquetas cortas van juntas: por separado no llenan el traductor.
+        self.assertEqual(shown("The garden is closed"), [(20, 20, 20)])
 
     def test_cancelling_does_not_wait_and_keeps_what_was_done(self):
         """Con un servidor de verdad que tarda: se corta la conexión."""

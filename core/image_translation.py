@@ -95,6 +95,19 @@ def _around_literals(text, target, offline):
     return " ".join(part for pair in zip(pieces, literals) for part in pair if part)
 
 
+def _parts(texts, indexes, least=8, letters=1200):
+    """Tandas para enseñar lo que ya esté: pocos párrafos largos o muchos cortos."""
+    part, size = [], 0
+    for i in indexes:
+        part.append(i)
+        size += len(texts[i])
+        if len(part) >= least and size >= letters:
+            yield part
+            part, size = [], 0
+    if part:
+        yield part
+
+
 def translate_texts(texts, target, offline, notices, advance=None):
     """Traduce juntos solo los textos que parecen del mismo idioma.
 
@@ -103,15 +116,14 @@ def translate_texts(texts, target, offline, notices, advance=None):
     traducir (sin internet) se deja como está y se dice en `notices`.
     """
     groups = {}
-    # En este equipo se va por tandas, para enseñar lo que ya esté.
-    size = 8 if offline and advance else max(1, len(texts))
+    in_parts = offline and advance
     for i, text in enumerate(texts):
         key = (translator.foreign(text), offline_translation.language_of(text))
         groups.setdefault(key, []).append(i)
     results = list(texts)
     done, skipped, problem = 0, 0, None
-    batches = [(foreign, indexes[i:i + size]) for (foreign, _), indexes in groups.items()
-               for i in range(0, len(indexes), size)]
+    batches = [(foreign, part) for (foreign, _), indexes in groups.items()
+               for part in (_parts(texts, indexes) if in_parts else [indexes])]
     for foreign, indexes in batches:
         stopping.check()
         batch = [texts[i] for i in indexes]

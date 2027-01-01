@@ -236,6 +236,14 @@ def handle(request, payload, send=None):
         else:
             azure.read(np.full((64, 256, 3), 255, np.uint8), cloud["read"])
         return {}, b""
+    if command == "warm":       # se responde ya; lo que se pida luego espera a que acabe
+        if not cloud.get("read"):
+            ocr_engine.warm_up()
+        target = request.get("target")
+        advanced = advanced_translation.installed() and request.get("advanced")
+        if offline and not advanced and offline_translation.installed(target):
+            threading.Thread(target=offline_translation.warm, args=(target,), daemon=True).start()
+        return {}, b""
     width, height = int(request["width"]), int(request["height"])
     notices = []
 
@@ -262,6 +270,10 @@ def handle(request, payload, send=None):
         likely = advanced == "auto" and width * height <= SMALL or advanced and advanced != "auto"
         if likely and not cloud.get("translate"):
             threading.Thread(target=advanced_translation.warm, daemon=True).start()
+        if (offline or advanced == "auto") and not likely and not cloud.get("translate") \
+                and offline_translation.installed(request.get("target", "es")):
+            threading.Thread(target=offline_translation.warm,
+                             args=(request.get("target", "es"),), daemon=True).start()
         found = _read(visible, cloud, notices)
         stopping.check()
         blocks = image_translation.group_blocks(found["segments"])

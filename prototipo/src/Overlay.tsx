@@ -2,7 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { colorFor, COLORS, finish, lensRegion, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
-import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
+import { LANGUAGES, savedLanguage, saveLanguage, warmEngine } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
@@ -90,6 +90,12 @@ export function Overlay({ index }: { index: number }) {
     now.current = { ...now.current, language: code, result: null, busy: "" };
     void quick("translate");
   }
+
+  const chosen = !!selection?.pending;
+  useEffect(() => {
+    // Hay una ventana por monitor: basta con que lo pida una.
+    if (chosen && index === 0) warmEngine(savedLanguage(), localStorage.getItem("offline") === "1");
+  }, [chosen, index]);
 
   async function quick(what: Quick) {
     const { items, rect, result, busy, language } = now.current;

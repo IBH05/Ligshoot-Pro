@@ -20,17 +20,14 @@ from ocr_bench import peak_memory  # noqa: E402
 from translation_bench import PAIRS, chrf  # noqa: E402
 from translation_dificil import CASES, RESERVE  # noqa: E402
 
-# nombre -> (trabajadores, hilos de cada uno, haces, frases por tanda o 0)
+# nombre -> (trabajadores, hilos de cada uno, haces, frases por tanda)
 SETTINGS = {
-    "1x4 haz 4": (1, 4, 4, 0),
-    "1x2 haz 4": (1, 2, 4, 0),
-    "1x4 haz 4, de 8": (1, 4, 4, 8),
-    "2x2 haz 4, de 8": (2, 2, 4, 8),
-    "2x1 haz 4, de 4": (2, 1, 4, 4),
-    "4x1 haz 4, de 4": (4, 1, 4, 4),
+    "1x4 haz 4, de 8": (1, 4, 4, 8),    # el reparto de antes
     "4x1 haz 4, de 8": (4, 1, 4, 8),
-    "4x1 haz 2, de 4": (4, 1, 2, 4),
-    "4x1 haz 1, de 4": (4, 1, 1, 4),
+    "4x1 haz 2, de 8": (4, 1, 2, 8),    # el actual
+    "4x1 haz 2, de 16": (4, 1, 2, 16),
+    "4x1 haz 1, de 8": (4, 1, 1, 8),
+    "3x1 haz 2, de 8": (3, 1, 2, 8),
 }
 
 
@@ -53,16 +50,12 @@ def measure(name):
         model = ctranslate2.Translator(str(offline.folder(target)), compute_type="int8",
                                        inter_threads=workers, intra_threads=threads)
 
-        class Tuned:
-            @staticmethod
-            def translate_batch(sentences, **options):
-                return model.translate_batch(
-                    sentences, **{**options, "beam_size": beams, "max_batch_size": size})
-
-        offline._loaded[target] = (Tuned, *coders)
+        offline._loaded[target] = (model, *coders)
+        offline.WORKERS, offline.BEAMS, offline.BATCH = workers, beams, size
         offline.translate(pairs[0][0], target)
         seconds = []
         for _ in range(3):
+            offline._memory.clear()
             start = time.perf_counter()
             found = offline.translate("\n".join(text for text, _ in pairs), target).split("\n")
             seconds.append(time.perf_counter() - start)

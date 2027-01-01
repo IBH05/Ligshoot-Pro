@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - tools/ocr_bench.py
+      - tools/ocr_renglones.py
       - core/ocr_engine.py
       - core/line_reader.py
       - .github/workflows/ocr-bench.yml
@@ -25,3 +26,16 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python tools/ocr_bench.py
+
+  renglones:
+    name: Repasar solo los dudosos
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python tools/ocr_renglones.py

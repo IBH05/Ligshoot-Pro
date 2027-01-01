@@ -66,7 +66,7 @@ class LineReader:
             "CPU_RUNTIME_CACHE_CAPACITY": "64"})
         self._queue = ov.AsyncInferQueue(compiled, streams)
         self._queue.set_callback(self._store)
-        self._found = {}
+        self._found, self.weakest = {}, []
 
     def _store(self, request, item):
         # Corre en el hilo que acaba de leer: se busca la letra en paralelo.
@@ -74,7 +74,10 @@ class LineReader:
         likely = request.get_output_tensor(0).data
         letters = likely.argmax(axis=-1)
         scores = np.take_along_axis(likely, letters[..., None], -1)[..., 0]
-        self._found[index] = letters, scores, ratio, width
+        # Las letras que quedan al quitar huecos y repeticiones (CTC).
+        kept = (letters[0] != 0) & np.insert(letters[0][1:] != letters[0][:-1], 0, True)
+        weakest = float(scores[0][kept].min()) if kept.any() else 0.0
+        self._found[index] = letters, scores, ratio, width, weakest
 
     def __call__(self, args):
         from rapidocr.ch_ppocr_rec.typings import TextRecOutput
@@ -90,11 +93,13 @@ class LineReader:
             self._queue.wait_all()
         rows, words = [], []
         for index in range(len(images)):
-            letters, scores, ratio, width = self._found[index]
+            letters, scores, ratio, width, _ = self._found[index]
             row, word = self._decode((letters, scores), args.return_word_box,
                                      wh_ratio_list=[ratio], max_wh_ratio=width / HEIGHT)
             rows += row
             words += word if args.return_word_box else [None]
+        # La letra menos segura de cada renglón: la media esconde un solo fallo.
+        self.weakest = [self._found[index][4] for index in range(len(images))]
         self._found = {}
         texts, scores = zip(*rows)
         return TextRecOutput(images, texts, scores, tuple(words), 0.0)

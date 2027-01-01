@@ -13,6 +13,7 @@ import re
 import sys
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -175,7 +176,7 @@ def _limit_openvino_memory():
         CPUConfig._quicksnap = True
 
 
-def _build(backend, overrides=None):
+def _build(backend, overrides=None, detector=True):
     from rapidocr import (EngineType, LangRec, ModelType, OCRVersion, RapidOCR)
     params = {
             "Global.log_level": "critical",
@@ -202,7 +203,11 @@ def _build(backend, overrides=None):
     engine = RapidOCR(params={**params, **(overrides or {})})
     if backend == "openvino":       # varios renglones a la vez
         from core.line_reader import LineReader
-        engine.text_rec = LineReader(engine.cfg.Rec)
+        with ThreadPoolExecutor(1) as other:    # los dos modelos a la vez
+            loading = other.submit(engine._load_det_model) if detector else None
+            engine.text_rec = LineReader(engine.cfg.Rec)
+            if loading:
+                loading.result()
     return engine
 
 
@@ -230,7 +235,8 @@ def _slavic_reader():
         _engine()       # decide entre OpenVINO y ONNX Runtime
         _slavic = _build(backend, {"Rec.lang_type": LangRec.ESLAV,
                                    "Rec.ocr_version": OCRVersion.PPOCRV5,
-                                   "Rec.model_type": ModelType.MOBILE})._load_rec_model()
+                                   "Rec.model_type": ModelType.MOBILE},
+                         detector=False)._load_rec_model()
     return _slavic
 
 

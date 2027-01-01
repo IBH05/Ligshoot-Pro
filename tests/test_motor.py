@@ -131,6 +131,23 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(config["CPU_RUNTIME_CACHE_CAPACITY"], "0")
 
 
+class WarmTest(unittest.TestCase):
+    def warm(self, **request):
+        with mock.patch.object(motor.ocr_engine, "warm_up") as reader, \
+                mock.patch.object(motor.offline_translation, "installed", return_value=True), \
+                mock.patch.object(motor.advanced_translation, "installed", return_value=False), \
+                mock.patch.object(motor.offline_translation, "warm") as translator:
+            self.assertEqual(motor.handle({"cmd": "warm", "target": "es", **request}, b""), ({}, b""))
+        return reader.called, translator.called
+
+    def test_loads_only_what_will_be_used(self):
+        azure = {"read": {"key": "x"}}
+        self.assertEqual(self.warm(), (True, False))
+        self.assertEqual(self.warm(offline=True, advanced="auto"), (True, True))
+        self.assertEqual(self.warm(azure=azure), (False, False))
+        self.assertEqual(self.warm(azure=azure, offline=True), (True, True))
+
+
 class MotorTest(unittest.TestCase):
     def setUp(self):
         patch = mock.patch.object(motor.ocr_engine, "recognize", return_value=FOUND)

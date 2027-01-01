@@ -283,15 +283,16 @@ try {
     // Con muchos párrafos, los primeros llegan antes que el resultado.
     const parts = await main.evaluate(async () => {
       const page = document.createElement("canvas");
-      [page.width, page.height] = [900, 1500];
+      [page.width, page.height] = [1200, 1500];
       const context = page.getContext("2d");
       context.fillStyle = "#fff";
-      context.fillRect(0, 0, 900, 1500);
+      context.fillRect(0, 0, 1200, 1500);
       context.fillStyle = "#000";
       context.font = "22px Arial";
       const things = ["garden", "kitchen", "window", "station", "library", "market"];
-      for (let i = 0; i < 24; i++) context.fillText(`The ${things[i % 6]} number ${i + 1} is closed today`, 40, 50 + i * 60);
-      const one = context.getImageData(0, 0, 900, 1500).data;
+      for (let i = 0; i < 24; i++) context.fillText(`The ${things[i % 6]} number ${i + 1} is closed today because the workers are still painting the walls`,
+        40, 50 + i * 60);
+      const one = context.getImageData(0, 0, 1200, 1500).data;
       const both = new Uint8Array(one.length * 2);
       both.set(one);
       both.set(one, one.length);
@@ -301,7 +302,7 @@ try {
       const seen = [];
       const id = tauri.transformCallback(({ message }) => message && seen.push(read(message)));
       const answer = read(await tauri.invoke("text_engine", both, { headers: {
-        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, width: 900, height: 1500 }),
+        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, width: 1200, height: 1500 }),
         progress: `__CHANNEL__:${id}`,
       } }));
       return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
@@ -348,7 +349,7 @@ try {
     });
     check(cut.error === "Cancelado" && cut.next === "responde",
       `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms (el primer avance, a los ${cut.first}); después ${cut.next} en ${cut.after} ms`);
-    check(parts.seen[0]?.startsWith("8 ") && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
+    check(parseInt(parts.seen[0]) < 24 && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
   }
