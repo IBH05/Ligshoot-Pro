@@ -818,6 +818,9 @@ try {
   check(near.width === 50 && near.height === 20 && near.red === 1000,
     `con zoom, la región es exacta: ${near.width}×${near.height}, ${near.red} rojos`);
 
+  const opened = (await state()).reports.map((report) => report.visibleMs).filter(Boolean);
+  console.log(`dato  selección visible en cada captura: ${opened.join(", ")} ms`);
+
   // Los ajustes siguen tras reiniciar, y con --oculto no aparece la ventana.
   await browser.close().catch(() => undefined);
   app.kill();

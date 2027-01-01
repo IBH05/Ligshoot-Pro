@@ -1,9 +1,10 @@
 """Velocidad, memoria y calidad de la traducción avanzada en este equipo (Windows).
 
-    python tools/avanzada_bench.py                  # la versión que usa la app
+    python tools/avanzada_bench.py                  # los ajustes de la app, en la misma máquina
     python tools/avanzada_bench.py REPO REV ARCHIVO SHA BYTES   # y otra, para comparar
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -28,7 +29,28 @@ def peak_mb(pid):
     return " / ".join(str(int(n) >> 20) for n in out)
 
 
-def measure(title, model, slots, extra=(), show=False, **setup):
+def shares(server):
+    """Cuánto se va en leer la petición y cuánto en escribir la traducción."""
+    read, written, kept = [0, 0.0], [0, 0.0], 0
+    original = json.load
+    for case in [c for c in CASES if c[:2] == ("en", "es")][:8]:
+        answers = []
+        json.load = lambda response: answers.append(original(response)) or answers[-1]
+        try:
+            server.ask(advanced.prompt(case[2], "es"), 200, 60)
+        finally:
+            json.load = original
+        times = answers[0].get("timings", {})
+        kept += times.get("cache_n", 0)
+        read[0] += times.get("prompt_n", 0)
+        read[1] += times.get("prompt_ms", 0) / 1000
+        written[0] += times.get("predicted_n", 0)
+        written[1] += times.get("predicted_ms", 0) / 1000
+    print(f"   8 frases de una en una: lee {read[0]} fichas en {read[1]:.1f} s ({kept} ya sabidas) "
+          f"y escribe {written[0]} en {written[1]:.1f} s", flush=True)
+
+
+def measure(title, model, slots, extra=(), show=False, detail=False, **setup):
     advanced.SLOTS = slots
     start = time.perf_counter()
     try:
@@ -56,6 +78,8 @@ def measure(title, model, slots, extra=(), show=False, **setup):
               f"{peak_mb(server.process.pid)} MB", flush=True)
         if show:
             print("\n".join(rows), flush=True)
+        if detail:
+            shares(server)
     finally:
         server.stop()
 
@@ -81,12 +105,16 @@ def main():
         measure("app, 4 a la vez", app, 4, threads=half)
         measure(f"{name}, 4 a la vez", other, 4, FIXED, threads=half, show=True)
         return
-    measure("app, de una en una", app, 1, threads=half)
-    measure("app, 4 a la vez", app, 4, threads=half, show=True)
-    measure("app, 8 a la vez", app, 8, threads=half)
-    measure("app, 4 a la vez, todos los hilos", app, 4, threads=os.cpu_count())
-    measure("app, 4 a la vez, sin reordenar", app, 4, ["--no-repack"], threads=half)
-    measure("app, 4 a la vez, memoria q8", app, 4, ["-ctk", "q8_0", "-ctv", "q8_0"], threads=half)
+    every = os.cpu_count()
+    # Dos vueltas: así se ve cuánto cambia la máquina sola.
+    for turn in range(2):
+        measure("app, 4 a la vez", app, 4, threads=half, detail=not turn)
+        measure("todos los hilos", app, 4, threads=every, detail=not turn)
+        measure("todos los hilos solo al leer", app, 4, ["-tb", str(every)], threads=half)
+        measure("sin reordenar", app, 4, ["--no-repack"], threads=half)
+        measure("6 a la vez, todos los hilos", app, 6, threads=every)
+        measure("8 a la vez, todos los hilos", app, 8, threads=every)
+        measure("sin espera activa", app, 4, ["--poll", "0"], threads=half)
 
 
 def platform_name():

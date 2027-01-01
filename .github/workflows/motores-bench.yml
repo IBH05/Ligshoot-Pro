@@ -2,8 +2,15 @@ name: Banco de motores (casos difíciles)
 
 on:
   workflow_dispatch:
+    inputs:
+      frases:
+        description: Frases en inglés para la traducción rápida, una por renglón
+        default: ""
   push:
     paths:
+      - core/vocabulary.py
+      - tools/vocabulario_bench.py
+      - tools/avanzada_bench.py
       - tools/translation_dificil.py
       - tools/ocr_dificil.py
       - .github/workflows/motores-bench.yml
@@ -12,6 +19,47 @@ permissions:
   contents: read
 
 jobs:
+  vocabulario:
+    name: Vocabulario (${{ matrix.engine }})
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [rapida, avanzada]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python tools/vocabulario_bench.py ${{ matrix.engine }}
+      - if: inputs.frases && matrix.engine == 'rapida'
+        shell: bash
+        env:
+          FRASES: ${{ inputs.frases }}
+        run: python tools/vocabulario_bench.py frases "$FRASES"
+
+  ajustes:
+    name: Ajustes (equipo ${{ matrix.computer }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [1, 2, 3]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python tools/avanzada_bench.py
+
   traducir:
     name: Traducir (${{ matrix.name }})
     runs-on: windows-latest
@@ -23,10 +71,6 @@ jobs:
           - { name: actual, engine: actual }
           - { name: online, engine: online }
           - { name: hy-mt3-q4, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "",
-              sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
-          - { name: hy-mt3-q4-sin-mmap, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "--no-mmap",
-              sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
-          - { name: hy-mt3-q4-sin-repack, repo: tencent/Hy-MT3-1.8B-GGUF, file: Hy-MT3-1.8B-Q4_K_M.gguf, extra: "--no-repack",
               sha: bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942 }
     env:
       PYTHONUTF8: "1"
