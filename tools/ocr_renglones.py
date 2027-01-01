@@ -95,7 +95,6 @@ def sample(rng, latin, asian):
 VARIANTS = {    # cada una en su proceso: así la memoria es la suya
     "original": {"QUICKSNAP_OCR_FULL": "1"},
     "a 8 bits": {},
-    "8 bits, tope": {"ONEDNN_MAX_CPU_ISA": "AVX512_CORE_FP16"},     # sin AMX
 }
 
 
@@ -125,26 +124,26 @@ def read(count):
                        "loaded": loaded, "memory": peak_memory()})
 
 
-def endure(rounds):
-    """Abre y usa los dos modelos una y otra vez en el mismo proceso."""
+def endure(count):
+    """Tras una lectura larga con el original, abre y usa el de 8 bits."""
     from rapidocr.ch_ppocr_rec.typings import TextRecInput
-    images = samples(120)[1]
-    for number in range(rounds):
-        for full in ("1", ""):
-            os.environ["QUICKSNAP_OCR_FULL"] = full
-            reader = ocr_engine._build("openvino", detector=number % 2 == 0).text_rec
-            print(f"vuelta {number}, {'original' if full else '8 bits'}: abierto", flush=True)
-            for start in range(0, len(images), 20):
-                reader(TextRecInput(images[start:start + 20], True))
+    images = samples(count)[1]
+    for full in ("1", "", "1", ""):
+        os.environ["QUICKSNAP_OCR_FULL"] = full
+        reader = ocr_engine._build("openvino", detector=False).text_rec
+        print(f"{'original' if full else '8 bits'} abierto", flush=True)
+        for part in (images[:20], images):
+            reader(TextRecInput(part, True))
+        print(f"{'original' if full else '8 bits'} leído", flush=True)
 
 
 def endurance():
     """Un fallo de estas librerías cierra el programa entero: se busca a propósito."""
-    for attempt in range(8):
-        done = subprocess.run([sys.executable, "-X", "faulthandler", __file__, "3", "--aguante"],
+    for attempt in range(4):
+        done = subprocess.run([sys.executable, "-X", "faulthandler", __file__, "1500", "--aguante"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-        last = (done.stdout.splitlines() or ["nada"])[-1]
-        print(f"aguante {attempt}: salida {done.returncode}, {last}", flush=True)
+        print(f"aguante {attempt}: salida {done.returncode}, "
+              f"{(done.stdout.splitlines() or ['nada'])[-1]}", flush=True)
         if done.returncode:
             print(done.stderr[-3000:], flush=True)
 

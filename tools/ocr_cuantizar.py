@@ -42,13 +42,18 @@ def main():
     rng = np.random.default_rng(1)
     latin, asian = fonts(LATIN), fonts(ASIAN)
     images = [sample(rng, latin, asian)[1] for _ in range(300)]
+    model = ov.Core().read_model(path)
+    layers = [op.get_friendly_name() for op in model.get_ordered_ops()
+              if op.get_type_name() == "Convolution"]
     light = nncf.quantize(
-        ov.Core().read_model(path),
+        model,
         nncf.Dataset([line_reader._prepare(i, i.shape[1] / i.shape[0]) for i in images]),
         subset_size=len(images), preset=nncf.QuantizationPreset.MIXED,
         model_type=nncf.ModelType.TRANSFORMER,
-        # Elegir entre 18.710 letras no gana velocidad a 8 bits, y ocupa más.
-        ignored_scope=nncf.IgnoredScope(types=["MatMul"]))
+        # Las tres primeras capas ven los píxeles: a 8 bits se pierden tildes, un
+        # 10 % más de renglones con fallos. Elegir entre 18.710 letras (MatMul)
+        # no gana velocidad y ocupa más.
+        ignored_scope=nncf.IgnoredScope(names=layers[:3], types=["MatMul"]))
     light.set_rt_info(origin, "quicksnap_origin")
     line_reader.LIGHT.parent.mkdir(exist_ok=True)
     ov.save_model(light, line_reader.LIGHT, compress_to_fp16=True)
