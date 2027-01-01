@@ -307,21 +307,29 @@ try {
       return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
     });
     // Cancelar al llegar los primeros: el motor no se cierra y atiende lo siguiente.
+    // Con párrafos largos: si son cortos, acaba antes de que llegue el aviso.
     const cut = await main.evaluate(async () => {
       const tauri = window.__TAURI_INTERNALS__;
+      const [width, height] = [1700, 2000];
       const page = document.createElement("canvas");
-      [page.width, page.height] = [900, 3000];
+      [page.width, page.height] = [width, height];
       const context = page.getContext("2d");
       context.fillStyle = "#fff";
-      context.fillRect(0, 0, 900, 3000);
+      context.fillRect(0, 0, width, height);
       context.fillStyle = "#000";
-      context.font = "22px Arial";
-      for (let i = 0; i < 48; i++) context.fillText(`The old station number ${i + 1} opens again tomorrow`, 40, 50 + i * 60);
-      const one = context.getImageData(0, 0, 900, 3000).data;
+      context.font = "18px Arial";
+      const things = ["garden", "kitchen", "window", "station", "library", "market"];
+      for (let i = 0; i < 40; i++) {
+        const thing = `${things[i % 6]} number ${i + 1}`;
+        context.fillText(`The old ${thing} was closed for several months because the roof was damaged by the storm. `
+          + "The workers finished the repairs last week and everybody in the town was very happy about it.", 40, 40 + i * 49);
+      }
+      const one = context.getImageData(0, 0, width, height).data;
       const both = new Uint8Array(one.length * 2);
       both.set(one);
       both.set(one, one.length);
       const id = crypto.randomUUID();
+      const begun = Date.now();
       let asked = 0;
       const channel = tauri.transformCallback(() => {
         if (asked) return;
@@ -329,12 +337,17 @@ try {
         void tauri.invoke("text_cancel", { id });
       });
       const error = await tauri.invoke("text_engine", both, { headers: {
-        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, id, width: 900, height: 3000 }),
+        request: JSON.stringify({ cmd: "translate", target: "es", offline: true, id, width, height }),
         progress: `__CHANNEL__:${channel}`,
       } }).then(() => "terminó", String);
-      return { error, ms: Date.now() - asked };
+      const ended = Date.now();
+      const next = await tauri.invoke("text_engine", new Uint8Array(0), { headers: {
+        request: JSON.stringify({ cmd: "ping", id: crypto.randomUUID() }),
+      } }).then(() => "responde", String);
+      return { error, first: asked - begun, ms: ended - asked, next, after: Date.now() - ended };
     });
-    check(cut.error === "Cancelado", `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms`);
+    check(cut.error === "Cancelado" && cut.next === "responde",
+      `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms (el primer avance, a los ${cut.first}); después ${cut.next} en ${cut.after} ms`);
     check(parts.seen[0]?.startsWith("8 ") && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);
