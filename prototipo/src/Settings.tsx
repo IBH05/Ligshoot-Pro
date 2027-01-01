@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Cloud } from "./Cloud";
 import { Advanced, useModels } from "./editor/Advanced";
 import { hotkeyText } from "./hotkey";
+import { UpdateSettings } from "./Updates";
 
 interface View {
   hotkey: string;
@@ -16,6 +17,7 @@ interface View {
   correctHotkey: string;
   quickHotkey: string;
   dictionary: string[];
+  updates: boolean;
 }
 
 const LIMITS = [0, 25, 50, 100, 250, 500];
@@ -230,6 +232,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
               Abrir carpeta
             </button>
           </section>
+          <UpdateSettings enabled={view.updates} onChange={(updates) => change({ updates })} />
         </>
       )}
     </main>

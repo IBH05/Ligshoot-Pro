@@ -29,6 +29,8 @@ pub struct Settings {
     pub quick_hotkey: String,
     /// Palabras que el corrector da por buenas.
     pub dictionary: Vec<String>,
+    /// Mirar de vez en cuando si hay una versión nueva.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +45,7 @@ impl Default for Settings {
             correct_hotkey: DEFAULT_CORRECT_HOTKEY.into(),
             quick_hotkey: DEFAULT_QUICK_HOTKEY.into(),
             dictionary: Vec::new(),
+            updates: true,
         }
     }
 }
@@ -165,6 +168,7 @@ mod tests {
             correct_hotkey: "Alt+F8".into(),
             quick_hotkey: "F4".into(),
             dictionary: vec!["Ligshoot".into()],
+            updates: false,
         };
         save(&path, &chosen).unwrap();
         assert_eq!(load(&path), chosen);

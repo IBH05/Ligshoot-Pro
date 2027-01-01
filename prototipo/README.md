@@ -201,6 +201,46 @@ cierra con el motor tras 5 minutos sin uso. Si no hay memoria libre, usa la de s
 Licencias: Hy-MT3, de Tencent, Apache 2.0; la versión ligera la convirtió mradermacher;
 llama.cpp, MIT. Se bajan de Hugging Face y GitHub, con versión y huella fijas.
 
+## Instalador y actualizaciones
+
+`QuickSnap_<versión>_x64-setup.exe` instala la app con todo lo suyo (motor, corrector e
+isla) en `%LOCALAPPDATA%\QuickSnap`, solo para tu usuario y sin pedir permisos de
+administrador. Crea el acceso en el menú Inicio y se desinstala desde Windows; al hacerlo
+puedes marcar que borre también las capturas, los ajustes y los modelos de traducción.
+
+La app instalada pregunta a GitHub por versiones nuevas a los 30 segundos de abrirse y cada
+6 horas (se apaga en **Ajustes**). Si hay una, lo dice en la ventana principal y en el menú
+de la bandeja, y espera: no instala nada hasta que pulses **Actualizar**. Entonces la
+descarga, comprueba la firma, se cierra, se instala y vuelve a abrirse. Una descarga que no
+lleve la firma de QuickSnap se rechaza, igual que una versión vieja anunciada como nueva.
+
+El instalador no lleva un certificado de Windows, que es de pago. La primera vez puede
+salir «Windows protegió su PC»: **Más información** → **Ejecutar de todas formas**.
+
+### Publicar una versión
+
+Solo la primera vez, la clave que firma las actualizaciones:
+
+1. En tu equipo, con Node instalado: `npx @tauri-apps/cli signer generate -w quicksnap.key`.
+   Pide una contraseña y crea `quicksnap.key` (secreta) y `quicksnap.key.pub` (pública).
+   **Guarda la secreta y la contraseña en dos sitios seguros**: sin ellas, las apps ya
+   instaladas no aceptarían ninguna versión más. No la subas al repositorio.
+2. En GitHub: **Settings** → **Secrets and variables** → **Actions** → **New repository
+   secret**. Crea `TAURI_SIGNING_PRIVATE_KEY` con el contenido de `quicksnap.key` y
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` con la contraseña.
+3. Pon el contenido de `quicksnap.key.pub` en `pubkey`, en `src-tauri/tauri.conf.json`.
+
+Cada vez:
+
+1. Sube el número en `package.json` (`npm version 0.3.0 --no-git-tag-version`) y cuenta
+   los cambios en `NOVEDADES.md`. Pásalo a `main`.
+2. En GitHub: **Actions** → **Instalador** → **Run workflow**, con la casilla marcada.
+   Prueba la instalación y la actualización, y deja un borrador en **Releases**.
+3. Revisa el borrador y pulsa **Publish release**. Desde ese momento se ofrece a todos.
+
+`instalador/tauri.json` es lo que se empaqueta, `instalador/propio.nsh` lo que se añade al
+instalador de Tauri y `instalador/probar.mjs` la prueba completa en Windows.
+
 ## Probarlo sin instalar nada
 
 En GitHub: pestaña **Actions** → la última ejecución de **CI** en verde → **Artifacts**

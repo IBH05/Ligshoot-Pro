@@ -298,8 +298,8 @@ class Inbox:
     petición cancelada. Puede llegar antes que ella.
     """
 
-    def __init__(self, source):
-        self._source = source
+    def __init__(self, source, closed=lambda: None):
+        self._source, self._closed = source, closed
         self._waiting = queue.Queue()
         self._lock = threading.Lock()
         self._current, self._cancelled = None, set()
@@ -326,6 +326,7 @@ class Inbox:
                     self._waiting.put((request, payload))
         finally:
             self._waiting.put(None)
+            self._closed()
 
     def _cancel(self, name):
         with self._lock:
@@ -351,15 +352,15 @@ class Inbox:
             self._current = None
 
 
-def serve(source, sink):
-    """Atiende peticiones hasta que se cierre la entrada."""
+def serve(source, sink, closed=lambda: None):
+    """Atiende peticiones hasta que se cierre la entrada; `closed` avisa en el acto."""
     def send(response, data):
         response["bytes"] = len(data)
         sink.write(json.dumps(response).encode() + b"\n")
         sink.write(data)
         sink.flush()
 
-    inbox = Inbox(source)
+    inbox = Inbox(source, closed)
     stopping.listen(inbox.stop)
     while item := inbox.take():
         request, payload = item
@@ -408,7 +409,8 @@ def main():
     app = QGuiApplication.instance() or QGuiApplication([])  # fuentes para dibujar
     from utils.logs import setup_logging
     setup_logging()
-    serve(source, sink)
+    # Si la app se cierra no queda a quién responder: ni se termina lo que hubiera a medias.
+    serve(source, sink, lambda: os._exit(0))
     del app
 
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { History } from "./History";
 import { Settings } from "./Settings";
+import { UpdateBanner } from "./Updates";
 import type { Entry, State } from "./types";
 
 function median(values: number[]) {
@@ -92,6 +93,7 @@ export function Home() {
           </button>
         </span>
       </header>
+      <UpdateBanner />
       {state.hotkeyError && <p className="warning">{state.hotkeyError}</p>}
 
       <section className="stats">

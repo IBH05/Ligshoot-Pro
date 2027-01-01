@@ -12,6 +12,7 @@ mod platform;
 mod selection;
 mod settings;
 mod speller;
+mod updates;
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -874,6 +875,7 @@ struct SettingsView {
     correct_hotkey: String,
     quick_hotkey: String,
     dictionary: Vec<String>,
+    updates: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -888,6 +890,7 @@ struct Change {
     correct_hotkey: Option<String>,
     quick_hotkey: Option<String>,
     forget_word: Option<String>,
+    updates: Option<bool>,
     #[serde(default)]
     default_dir: bool,
 }
@@ -906,6 +909,7 @@ fn view(app: &AppHandle) -> Result<SettingsView, String> {
         correct_hotkey: current.correct_hotkey,
         quick_hotkey: current.quick_hotkey,
         dictionary: current.dictionary,
+        updates: current.updates,
     })
 }
 
@@ -1021,6 +1025,9 @@ async fn settings_set(app: AppHandle, change: Change) -> Result<SettingsView, St
     if let Some(wanted) = change.island {
         update(&app, |s| s.island = wanted)?;
         island::set_enabled(&app, wanted);
+    }
+    if let Some(wanted) = change.updates {
+        update(&app, |s| s.updates = wanted)?;
     }
     if let Some(after) = change.after_capture {
         update(&app, |s| s.after_capture = after)?;
@@ -1209,11 +1216,13 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Store::default())
         .manage(engine::Shared::default())
         .manage(extras::Shared::default())
         .manage(speller::Shared::default())
         .manage(island::Shared::default())
+        .manage(updates::Shared::default())
         .register_uri_scheme_protocol("shot", |context, request| {
             let response = tauri::http::Response::builder().header("Cache-Control", "no-store");
             match serve(context.app_handle(), request.uri().path()) {
@@ -1271,7 +1280,10 @@ fn main() {
             speller::speller_close,
             speller::speller_learn,
             extras::open_link,
-            extras::lens
+            extras::lens,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install
         ])
         .setup(|app| {
             let handle = app.handle();
@@ -1304,18 +1316,27 @@ fn main() {
             }
             island::listen(handle.clone());
             island::set_enabled(handle, with_island);
-            if !std::env::args().any(|arg| arg == HIDDEN) {
+            // Instalada en otra carpeta, el arranque con Windows apuntaría a la de antes.
+            if updates::installed() && platform::starts_with_system(HIDDEN) {
+                if let Err(error) = platform::set_start_with_system(HIDDEN, true) {
+                    log::write(&error);
+                }
+            }
+            // Recién actualizada se enseña: se pidió desde su ventana.
+            let updated = updates::note_version(handle);
+            if updated || !std::env::args().any(|arg| arg == HIDDEN) {
                 show_main(handle);
             }
             let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
             let later = MenuItem::with_id(app, "later", "Capturar en 5 s", true, None::<&str>)?;
             let fix = MenuItem::with_id(app, "fix", "Corregir texto", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &later, &fix, &quit])?;
             let mut tray = TrayIconBuilder::new()
-                .tooltip("QuickSnap (prototipo)")
-                .menu(&Menu::with_items(app, &[&open, &later, &fix, &quit])?)
+                .tooltip("QuickSnap")
+                .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main(app),
+                    "open" | "update" => show_main(app),
                     "later" => extras::start_timer(app),
                     "fix" => {
                         let app = app.clone();
@@ -1328,6 +1349,8 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            app.manage(updates::Tray(menu));
+            updates::watch(handle.clone());
             // Los overlays se crean ya, ocultos: abrirlos luego es inmediato.
             prepare(handle, &monitors(handle)?)?;
             let app = handle.clone();
