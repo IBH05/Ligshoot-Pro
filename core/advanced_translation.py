@@ -29,7 +29,7 @@ from collections import OrderedDict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from core import stopping
+from core import stopping, vocabulary
 from core.settings import data_dir
 
 log = logging.getLogger(__name__)
@@ -83,20 +83,6 @@ LABELS = {"es": {
     "like": "Me gusta", "comments": "Comentarios", "notifications": "Notificaciones",
     "subscribe": "Suscribirse", "loading...": "Cargando...", "ok": "Aceptar",
 }}
-# (cuándo, término, traducción de referencia para el modelo)
-TERMS = {"es": [(re.compile(pattern, re.IGNORECASE), term, meaning) for pattern, term, meaning in (
-    (r"\b(?:the|this|next|last|latest|failed|broken|new|nightly) build\b", "build", "compilación"),
-    (r"\bpush(?:ed|ing)?\b.*\b(?:changes|commits?|code|main|master|origin|branch)\b",
-     "push", "subir cambios"),
-    (r"\bpull requests?\b", "pull request", "pull request"),
-    (r"\bcommit(?:ted)? (?:again|your|the|this|changes|message|history)\b", "commit", "hacer commit"),
-    (r"\b(?:this|last|latest|next|new|previous) release\b", "release", "versión"),
-    (r"\broll(?:ed|ing)? back\b", "roll back", "revertir"),
-    (r"\bcrash(?:es|ed|ing)? (?:on|at|when|during) \w+", "crash", "cierre inesperado"),
-    (r"\bout of stock\b", "out of stock", "agotado"),
-    (r"\bsign(?:ed)? in\b|\blog(?:ged)? in\b", "sign in", "iniciar sesión"),
-    (r"\bthread\b.*\b(?:reply|replies|post|comments?)\b", "thread", "hilo"),
-)]}
 _STOPWORDS = {
     "es": "el los las una del y en con por para está más pero como este esta es lo al se su que no sin sobre",
     "en": "the and of to in is for on with that this you your are it not be from was have has can will",
@@ -520,8 +506,7 @@ def language_of(text):
 
 
 def prompt(text, target):
-    known = [f"{term} translates to {meaning}" for pattern, term, meaning in TERMS.get(target, ())
-             if pattern.search(text)]
+    known = [f"{term} translates to {meaning}" for term, meaning in vocabulary.hints(text, target)]
     request = PROMPT.format(language=LANGUAGES[target], text=text)
     if known:
         return "Reference the following translations:\n" + "\n".join(known) + "\n\n" + request

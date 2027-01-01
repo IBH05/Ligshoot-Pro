@@ -279,6 +279,72 @@ class MotorTest(unittest.TestCase):
         self.assertEqual(self.auto(40, ["Vous n'avez pas les droits pour ce dossier"],
                                    usual=RuntimeError("sin conexión")), ({"A"}, []))
 
+    def two_steps(self, seconds, answer, mode="always", texts=("one thing", "two things", "three things")):
+        """Lo que ve la app: cada avance, el resultado, los avisos y si se usó la red."""
+        blocks = [image_translation.Block([(t, (10, 10 + i * 40, 180, 22))]) for i, t in enumerate(texts)]
+        found = {"segments": [line for b in blocks for line in b.lines], "words": []}
+        sent, notices, places = [], [], []
+
+        def usual(text, _target, offline):
+            places.append(offline)
+            return "\n".join("RÁPIDA " + t for t in text.split("\n"))
+
+        progress = motor.Progress(np.full((160, 400, 3), 255, np.uint8), found,
+                                  lambda message, _: sent.append(message))
+        progress.EVERY = 0
+        with mock.patch.object(advanced, "estimate", return_value=seconds), \
+                mock.patch.object(advanced, "translate", side_effect=answer), \
+                mock.patch.object(motor.offline_translation, "installed", return_value=True), \
+                mock.patch.object(image_translation.translator, "translate", side_effect=usual):
+            changed = motor._translate(blocks, "es", False, {}, notices, mode, progress)
+        return sent, [b.translation for b in changed], notices, places
+
+    @staticmethod
+    def better(texts, _target, advance=None):
+        found = ["MEJOR " + text for text in texts]
+        for i, text in enumerate(found):
+            advance(i, text, False)
+        return found
+
+    def test_the_quick_one_is_shown_first_and_then_improved(self):
+        for mode in ("always", "auto"):
+            sent, final, notices, places = self.two_steps(20, self.better, mode)
+            shown = [[line["text"] for line in message["lines"]] for message in sent]
+            self.assertEqual(shown[0], ["RÁPIDA one thing", "RÁPIDA two things", "RÁPIDA three things"])
+            self.assertEqual(shown[1], ["MEJOR one thing", "RÁPIDA two things", "RÁPIDA three things"])
+            self.assertTrue(all(message["usable"] and message["blocks"] for message in sent))
+            self.assertEqual([m["done"] for m in sent], [0, 1, 2])
+            self.assertEqual(final, ["MEJOR one thing", "MEJOR two things", "MEJOR three things"])
+            self.assertEqual(notices, [])
+            self.assertEqual(set(places), {True}, "el borrador no sale del equipo")
+
+    def test_what_cannot_be_improved_keeps_the_quick_one(self):
+        _, final, notices, places = self.two_steps(20, lambda texts, _, advance: ["MEJOR", None, None])
+        self.assertEqual(final, ["MEJOR", "RÁPIDA two things", "RÁPIDA three things"])
+        self.assertEqual(notices, ["2 párrafos con la traducción rápida"])
+        self.assertEqual(set(places), {True})
+        _, final, notices, _ = self.two_steps(20, RuntimeError("no hay memoria"))
+        self.assertEqual(len(final), 3)
+        self.assertEqual(notices, ["No se usó la traducción avanzada: no hay memoria"])
+
+    def test_what_should_stay_as_it_was_goes_back(self):
+        sent, final, _, _ = self.two_steps(20, lambda texts, _, advance: [
+            advance(0, texts[0], False), texts[0], "MEJOR", "MEJOR"][1:])
+        self.assertEqual([line["text"] for line in sent[1]["lines"]],
+                         ["one thing", "RÁPIDA two things", "RÁPIDA three things"])
+        self.assertEqual(final, ["MEJOR", "MEJOR"])
+
+    def test_there_is_no_first_step_when_it_is_not_worth_it(self):
+        self.assertFalse(any(m["usable"] for m in self.two_steps(1, self.better)[0]))
+        # La rápida no sabe francés.
+        french = ("Vous n'avez pas les droits pour ce dossier",) * 2
+        self.assertFalse(any(m["usable"] for m in self.two_steps(20, self.better, texts=french)[0]))
+
+    def test_automatic_does_not_improve_endless_text(self):
+        sent, final, notices, _ = self.two_steps(200, self.better, "auto")
+        self.assertEqual((len(sent), final[0]), (1, "RÁPIDA one thing"))
+        self.assertEqual(notices, ["Mucho texto: se usó la rápida"])
+
     def test_the_estimate_follows_what_was_measured_here(self):
         advanced._cache.clear()
         with mock.patch.object(advanced, "tuned", return_value={"seconds": 2.0}):
@@ -351,7 +417,8 @@ class MotorTest(unittest.TestCase):
             blocks.append(image_translation.Block([("Hello garden", (18, 20 + 60 * i, 190, 26))]))
             blocks[-1].translation = "Hola jardín"
         sent = []
-        progress = motor.Progress(base, lambda message, data: sent.append((message, data)))
+        progress = motor.Progress(base, {"segments": [], "words": []},
+                                  lambda message, data: sent.append((message, data)))
         progress(blocks[:1], 1, 3)
         progress(blocks[:2], 2, 3)      # demasiado pronto
         self.assertEqual(len(sent), 1)

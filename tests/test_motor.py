@@ -138,10 +138,10 @@ class MemoryTest(unittest.TestCase):
 
 
 class WarmTest(unittest.TestCase):
-    def warm(self, **request):
+    def warm(self, installed=False, **request):
         with mock.patch.object(motor.ocr_engine, "warm_up") as reader, \
                 mock.patch.object(motor.offline_translation, "installed", return_value=True), \
-                mock.patch.object(motor.advanced_translation, "installed", return_value=False), \
+                mock.patch.object(motor.advanced_translation, "installed", return_value=installed), \
                 mock.patch.object(motor.offline_translation, "warm") as translator:
             self.assertEqual(motor.handle({"cmd": "warm", "target": "es", **request}, b""), ({}, b""))
         return reader.called, translator.called
@@ -150,6 +150,8 @@ class WarmTest(unittest.TestCase):
         azure = {"read": {"key": "x"}}
         self.assertEqual(self.warm(), (True, False))
         self.assertEqual(self.warm(offline=True, advanced="auto"), (True, True))
+        # Con la avanzada, la rápida es lo primero que se enseña.
+        self.assertEqual(self.warm(advanced="auto", installed=True), (True, True))
         self.assertEqual(self.warm(azure=azure), (False, False))
         self.assertEqual(self.warm(azure=azure, offline=True), (True, True))
 

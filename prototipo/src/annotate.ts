@@ -80,7 +80,7 @@ export async function translateRegion(
   return { text: plain(found.lines), image: found.image!, notice: found.notice };
 }
 
-const plain = (lines: Line[]) =>
+export const plain = (lines: Line[]) =>
   [...lines].sort((a, b) => a.y - b.y || a.x - b.x).map((line) => line.text).join("\n");
 
 /** Manda a Google Lens la región como se ve. */

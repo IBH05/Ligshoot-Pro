@@ -15,7 +15,7 @@ import threading
 import urllib.request
 from collections import OrderedDict, deque
 
-from core import stopping
+from core import stopping, vocabulary
 from core.settings import data_dir
 
 log = logging.getLogger(__name__)
@@ -65,10 +65,6 @@ _GLOSSARY = {
     "es": {"learn more": "Más información", "out of stock": "Agotado"},
     "en": {"configuración": "Settings", "ajustes": "Settings"},
 }
-# Términos que se traducen literalmente: (está en el origen, lo que sale, lo correcto).
-_TERMS = {"es": [("pull request", "solicitud de retiro", "pull request"),
-                 ("pull request", "solicitud de extracción", "pull request")],
-          "en": []}
 # Varias frases a la vez con pocos hilos cada una: una pantalla llena tarda casi
 # la mitad que de una en una con todos, y ocupa lo mismo. Con un solo hilo por
 # frase, las sueltas irían más lentas (tools/translation_ajustes.py).
@@ -246,10 +242,7 @@ def _finish(source, result, target):
     """Arreglos sobre lo que devuelve el modelo."""
     if target == "es":
         result = _restore_capitals(result)
-    for term, wrong, right in _TERMS[target]:
-        if term in source.lower():
-            result = result.replace(wrong, right)
-    return result
+    return vocabulary.repair(source, result, target)
 
 
 def translate(text, target="es"):
@@ -266,7 +259,7 @@ def translate(text, target="es"):
     # En mayúsculas el modelo se equivoca: se traduce en minúsculas.
     shouting = [line.isupper() and sum(c.isalpha() for c in line) > 3
                 for line in bare]
-    lines = [_SENTENCE.split(line.capitalize() if loud else line)
+    lines = [_SENTENCE.split(vocabulary.simplify(line.capitalize() if loud else line, target))
              if wanted and not fixed else []
              for line, wanted, loud, fixed in zip(bare, pending, shouting, known)]
     translated = _sentences([s for each in lines for s in each], target) if any(lines) else {}

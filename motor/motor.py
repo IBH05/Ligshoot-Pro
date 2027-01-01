@@ -27,6 +27,8 @@ from ui.text_layer import TextLayer  # noqa: E402
 log = logging.getLogger("motor")
 MAX_BYTES = 512 * 1024 * 1024
 AUTO_SECONDS = 12       # más que esto, en automático se usa algo más rápido
+DRAFT_SECONDS = 1.5     # si tarda menos, la rápida solo sería un parpadeo
+REFINE_SECONDS = 60     # en automático, lo más que se pasa mejorando la rápida
 SMALL = 1_000_000       # píxeles: una captura así no suele llevar mucho texto
 # La descarga va en su propio hilo: el canal sigue atendiendo y se consulta aparte.
 _download = {"target": None, "percent": 0, "error": ""}
@@ -102,52 +104,82 @@ def _read(image, cloud, notices):
     return ocr_engine.recognize(image)
 
 
+def _drawn(base, blocks, found):
+    """La imagen con los bloques traducidos y dónde quedó cada cosa."""
+    placed = ([], [])
+    image = translate_render.render(base, blocks, placed)
+    areas = [QRectF(*block.box) for block in blocks]
+
+    def untouched(items):
+        return [(t, b) for t, b in items
+                if not any(a.contains(QRectF(*b).center()) for a in areas)]
+
+    lines = _lines(placed[0] + untouched(found["segments"]),
+                   placed[1] + untouched(found["words"]))
+    # Para ver sobre la imagen qué decía cada párrafo traducido.
+    originals = [dict(zip(("x", "y", "width", "height"), map(int, b.box)),
+                      original=b.text) for b in blocks]
+    return image, {"lines": lines, "blocks": originals}
+
+
 class Progress:
-    """Manda a la app lo ya traducido: solo el trozo de imagen que cambia."""
+    """Manda a la app lo ya traducido: solo el trozo de imagen que cambia.
+
+    Tras `draft` todo el texto está traducido, aunque se siga mejorando: cada
+    avance lleva también las líneas, para que se pueda usar tal como está.
+    """
 
     EVERY = 1.0             # segundos entre envíos: dibujar también cuesta
 
-    def __init__(self, base, send):
-        self.base, self.send = base, send
-        self.shown, self.last = base, 0.0
+    def __init__(self, base, found, send):
+        self.base, self.found, self.send = base, found, send
+        self.shown, self.last, self.usable = base, 0.0, False
+
+    def draft(self, blocks):
+        self.usable = bool(blocks)
+        self._tell(blocks, 0, len(blocks))
 
     def __call__(self, blocks, done, total):
         # El último no hace falta: justo después va el resultado entero.
-        if done >= total or not blocks or time.monotonic() - self.last < self.EVERY:
+        if done < total and time.monotonic() - self.last >= self.EVERY:
+            self._tell(blocks, done, total)
+
+    def _tell(self, blocks, done, total):
+        if not blocks:
             return
-        image = translate_render.render(self.base, blocks)
+        image, details = _drawn(self.base, blocks, self.found)
         ys, xs = np.nonzero((image != self.shown).any(axis=2))
         if not ys.size:
             return
         x, y, right, bottom = map(int, (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
         self.send({"partial": True, "ok": True, "done": done, "total": total, "x": x, "y": y,
-                   "width": right - x, "height": bottom - y}, _rgba(image[y:bottom, x:right]))
+                   "width": right - x, "height": bottom - y, "usable": self.usable,
+                   **(details if self.usable else {})}, _rgba(image[y:bottom, x:right]))
         self.shown, self.last = image, time.monotonic()
 
 
-def _quicker(texts, target, offline):
-    """Modo automático: qué usar si la avanzada tardaría demasiado, o None.
-
-    Devuelve (sin internet, aviso) para el traductor de siempre.
-    """
-    if advanced_translation.estimate(texts, target) <= AUTO_SECONDS:
-        return None
-    # Mejor la rápida de este equipo, si sabe estos idiomas; si no, la de línea.
-    if (target in offline_translation.MODELS and offline_translation.installed(target)
+def _quick_knows(texts, target):
+    """¿Puede con todo esto la traducción rápida de este equipo?"""
+    return (target in offline_translation.MODELS and offline_translation.installed(target)
             and all(advanced_translation.language_of(text) in ("es", "en", "")
-                    and not translator.foreign(text) for text in texts)):
-        return True, "Mucho texto: se usó la rápida"
-    return None if offline else (False, "Mucho texto: se usó la traducción en línea")
+                    and not translator.foreign(text) for text in texts))
 
 
-def _advanced(texts, target, offline, notices, advance=None):
-    """Con Hy-MT3; lo que no pueda, con el traductor de siempre."""
+def _better_quick(text, target):
+    """De español a inglés, OPUS-MT acierta más que Hy-MT3 y es inmediato."""
+    return (target == "en" and advanced_translation.language_of(text) == "es"
+            and offline_translation.installed("en"))
+
+
+def _advanced(texts, target, offline, notices, advance=None, drafted=False):
+    """Con Hy-MT3; lo que no pueda, con el traductor de siempre.
+
+    `drafted`: la rápida ya tradujo esto, y lo que falte se queda con lo suyo.
+    """
     results = [None] * len(texts)
-    # De español a inglés, OPUS-MT acierta más y es inmediato.
-    quick = target == "en" and offline_translation.installed("en")
     for i, text in enumerate(texts):
         stopping.check()
-        if quick and advanced_translation.language_of(text) == "es":
+        if _better_quick(text, target):
             results[i] = offline_translation.translate(text, "en")
             if advance:
                 advance(i, results[i])
@@ -162,8 +194,9 @@ def _advanced(texts, target, offline, notices, advance=None):
     if lost:
         what = "1 párrafo" if len(lost) == 1 else f"{len(lost)} párrafos"
         try:
-            found = image_translation.translate_texts([texts[i] for i in lost], target, offline, notices)
-            notices.append(f"{what} con el traductor de siempre")
+            found = image_translation.translate_texts(
+                [texts[i] for i in lost], target, offline or drafted, notices)
+            notices.append(f"{what} con {'la traducción rápida' if drafted else 'el traductor de siempre'}")
         except RuntimeError as exc:
             if len(lost) == len(texts):
                 raise
@@ -183,26 +216,40 @@ def _translate(blocks, target, offline, cloud, notices, advanced=False, progress
         except azure.AzureError as exc:
             log.warning("Traducción con Azure: %s", exc)
             notices.append(f"Azure no tradujo ({exc}); se tradujo sin él")
-    if advanced == "auto":
+    if advanced:
         texts = [b.text for b in blocks if image_translation.translatable(b.text)]
-        if quicker := _quicker(texts, target, offline):
-            local, note = quicker
+        seconds = advanced_translation.estimate(
+            [text for text in texts if not _better_quick(text, target)], target)
+        local, draft = _quick_knows(texts, target), []
+        # Primero la rápida, para tener algo enseguida. Solo la de este equipo:
+        # quien eligió la avanzada no espera que su texto salga a internet.
+        if local and progress and seconds > DRAFT_SECONDS:
             try:
-                changed = image_translation.translate_blocks(
+                draft = image_translation.translate_blocks(blocks, target, True)
+                progress.draft(draft)
+            except RuntimeError as exc:     # p. ej. un archivo dañado
+                log.warning("Traducción rápida: %s", exc)
+                local = False
+        if advanced == "auto" and seconds > (REFINE_SECONDS if draft else AUTO_SECONDS) \
+                and (local or not offline):
+            try:
+                changed = draft or image_translation.translate_blocks(
                     blocks, target, local, notices=notices, progress=progress)
-                notices.append(note)
+                notices.append("Mucho texto: se usó la "
+                               + ("rápida" if local else "traducción en línea"))
                 return changed
             except RuntimeError as exc:     # p. ej. no hay conexión
                 log.info("Automático, sigue con la avanzada: %s", exc)
-    if advanced:
         try:
             return image_translation.translate_blocks(
                 blocks, target, offline,
-                lambda texts, advance: _advanced(texts, target, offline, notices, advance),
-                progress=progress)
+                lambda texts, advance: _advanced(texts, target, offline, notices, advance, bool(draft)),
+                progress=progress, draft=draft)
         except (RuntimeError, OSError) as exc:
             log.warning("Traducción avanzada: %s", exc)
             notices.append(f"No se usó la traducción avanzada: {exc}")
+            if draft:
+                return draft
     return image_translation.translate_blocks(
         blocks, target, offline, notices=notices, progress=progress)
 
@@ -239,7 +286,7 @@ def handle(request, payload, send=None):
     if command == "warm":       # se va preparando lo que quizá se pida ahora
         target = request.get("target")
         advanced = advanced_translation.installed() and request.get("advanced")
-        if offline and not advanced and offline_translation.installed(target):
+        if (offline or advanced) and offline_translation.installed(target):
             threading.Thread(target=offline_translation.warm, args=(target,), daemon=True).start()
         if cloud.get("read"):
             pass                # nada sale del equipo sin que se pida
@@ -269,40 +316,28 @@ def handle(request, payload, send=None):
     if command == "translate":
         # `visible` lleva las censuras puestas: lo tapado ni se lee ni se envía.
         base, visible = _images(payload, width, height, 2)
+        target = request.get("target", "es")
         advanced = advanced_translation.installed() and request.get("advanced")
-        # En automático, una captura grande puede acabar sin usarla: no se abre aún.
-        likely = advanced == "auto" and width * height <= SMALL or advanced and advanced != "auto"
-        if likely and not cloud.get("translate"):
-            threading.Thread(target=advanced_translation.warm, daemon=True).start()
-        if (offline or advanced == "auto") and not likely and not cloud.get("translate") \
-                and offline_translation.installed(request.get("target", "es")):
-            threading.Thread(target=offline_translation.warm,
-                             args=(request.get("target", "es"),), daemon=True).start()
+        local = offline_translation.installed(target)
+        if not cloud.get("translate"):
+            # En automático y sin la rápida, una captura grande acaba en línea.
+            if advanced and (advanced != "auto" or local or offline or width * height <= SMALL):
+                threading.Thread(target=advanced_translation.warm, daemon=True).start()
+            if local and (offline or advanced):
+                threading.Thread(target=offline_translation.warm, args=(target,), daemon=True).start()
         found = _read(visible, cloud, notices)
         stopping.check()
         blocks = image_translation.group_blocks(found["segments"])
         if not blocks:
             raise RuntimeError("No se detectó texto")
-        changed = _translate(blocks, request.get("target", "es"), offline, cloud, notices,
-                             advanced, Progress(base, send) if send and request.get("progress") else None)
+        changed = _translate(
+            blocks, target, offline, cloud, notices, advanced,
+            Progress(base, found, send) if send and request.get("progress") else None)
         if not changed:
             raise RuntimeError(" · ".join(notices) or "No hay nada que traducir a ese idioma")
         stopping.check()
-        placed = ([], [])
-        image = translate_render.render(base, changed, placed)
-        areas = [QRectF(*block.box) for block in changed]
-
-        def untouched(items):
-            return [(t, b) for t, b in items
-                    if not any(a.contains(QRectF(*b).center()) for a in areas)]
-
-        lines = _lines(placed[0] + untouched(found["segments"]),
-                       placed[1] + untouched(found["words"]))
-        # Para ver sobre la imagen qué decía cada párrafo traducido.
-        originals = [dict(zip(("x", "y", "width", "height"), map(int, b.box)),
-                          original=b.text) for b in changed]
-        return {"lines": lines, "blocks": originals,
-                "notice": " · ".join(notices)}, _rgba(image)
+        image, details = _drawn(base, changed, found)
+        return {**details, "notice": " · ".join(notices)}, _rgba(image)
 
     raise ValueError(f"Orden desconocida: {command}")
 

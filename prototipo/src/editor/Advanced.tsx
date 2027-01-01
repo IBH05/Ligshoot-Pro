@@ -56,16 +56,18 @@ export function Advanced({ models, ask }: { models: Models; ask: (request: Recor
               setMode(e.target.value as AdvancedMode);
             }}
           >
-            <option value="auto">Automático: salvo si hay mucho texto</option>
+            <option value="auto">Automático: salvo si hay muchísimo texto</option>
             <option value="always">Siempre, aunque tarde</option>
             <option value="off">Nunca</option>
           </select>
         </label>
       )}
-      {advanced.installed && mode === "auto" && (
+      {advanced.installed && mode !== "off" && (
         <small>
-          Si va a tardar más de unos 12 s, usa la rápida de este equipo; si no está descargada o no sabe el
-          idioma, la de Google en línea, salvo que elijas traducir siempre sin internet.
+          {models.installed.es || models.installed.en
+            ? "Entre inglés y español enseña al momento la traducción rápida y la va mejorando párrafo a párrafo."
+            : "Descarga también la rápida: la verás al momento mientras la avanzada la va mejorando."}
+          {mode === "auto" && " Con otros idiomas, o sin la rápida, si va a tardar más de unos 12 s usa la de Google en línea, salvo que elijas traducir siempre sin internet."}
         </small>
       )}
       <small>

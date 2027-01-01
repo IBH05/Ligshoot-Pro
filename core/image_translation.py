@@ -160,18 +160,21 @@ def _changes(block, result):
 
 
 def translate_blocks(blocks, target, offline=False, provider=None, notices=None,
-                     progress=None):
+                     progress=None, draft=()):
     """Rellena `translation` y devuelve solo los bloques que cambian.
 
     `provider(textos, avisar) -> lista` sustituye al traductor de siempre.
     `progress(bloques listos, hechos, total)` se llama según van llegando.
     En `notices` se apunta lo que haya quedado sin traducir.
+    `draft`: los bloques que ya traían una traducción, que aquí se mejora; en
+    los avances siguen con ella hasta que llega la suya.
     """
     wanted = [b for b in blocks if translatable(b.text)]
     if not wanted:
         return []
     texts = [b.text for b in wanted]
-    seen, ready = set(), []
+    drafted = {id(block) for block in draft}
+    seen, ready = set(), {i: b for i, b in enumerate(wanted) if id(b) in drafted}
 
     def advance(index, result, more=False):
         """`more`: vienen otros enseguida; se enseñan todos juntos."""
@@ -181,9 +184,11 @@ def translate_blocks(blocks, target, offline=False, provider=None, notices=None,
         block = wanted[index]
         if result and _changes(block, _restore_damaged(
                 block.text, keep_literals(block.text, result))):
-            ready.append(block)
+            ready[index] = block
+        else:
+            ready.pop(index, None)
         if not more:
-            progress(ready, len(seen), len(wanted))
+            progress(list(ready.values()), len(seen), len(wanted))
 
     advance = advance if progress else None
     results = (provider(texts, advance) if provider

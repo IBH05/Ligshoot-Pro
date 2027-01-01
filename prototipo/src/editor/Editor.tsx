@@ -92,6 +92,11 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const [target, setTarget] = useState(savedLanguage);
   // La traducción en marcha, para poder cortarla.
   const [running, setRunning] = useState<AbortController | null>(null);
+  // Ya se ve la rápida y se está mejorando: se puede seguir trabajando.
+  const [improving, setImproving] = useState("");
+  const latest = useRef<AbortController | null>(null);
+  // Cuántas se han terminado de mejorar: entonces se vuelven a guardar.
+  const [improved, setImproved] = useState(0);
   useEffect(() => () => running?.abort(), [running]); // también al salir del editor
   const [offline, setOffline] = useState(() => localStorage.getItem("offline") === "1");
   const [panel, setPanel] = useState(false);
@@ -146,20 +151,20 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   );
 
   // Cada cambio va a disco al poco de hacerlo, y lo pendiente al salir.
-  const onDisk = useRef(history.doc);
+  const onDisk = useRef({ doc: history.doc, improved });
   const pending = useRef<(() => void) | null>(null);
   useEffect(() => {
-    if (capture.temporary || history.doc === onDisk.current) return;
+    if (capture.temporary || (history.doc === onDisk.current.doc && improved === onDisk.current.improved)) return;
     const run = () => {
       pending.current = null;
-      onDisk.current = history.doc;
+      onDisk.current = { doc: history.doc, improved };
       store(capture.id, { doc: history.doc, translations }).catch((error) =>
         setNotice(`No se guardaron las anotaciones: ${error}`));
     };
     pending.current = run;
     const timer = setTimeout(run, 300);
     return () => clearTimeout(timer);
-  }, [history.doc]);
+  }, [history.doc, improved]);
   // Al cerrar la captura se escribe lo pendiente y se graba lo tapado.
   const covered = useRef(false);
   covered.current = !capture.temporary && history.doc.items.some((item) => item.kind === "redact");
@@ -254,7 +259,11 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
   const shownBase = partial?.image ?? translation?.image ?? base;
   const censors = censorKey(history.doc.items);
   const layerKey = `${history.doc.translation}:${censors}`;
-  const lines: Line[] = layer?.key === layerKey ? layer.lines : [];
+  // Una traducción ya trae dónde quedó cada palabra, si las censuras no cambiaron.
+  const given = translation && translation.censors === censors ? translation.lines : null;
+  const lines: Line[] = given ?? (layer?.key === layerKey ? layer.lines : []);
+  const picked = useRef(range);
+  picked.current = range;
 
   /** La imagen con solo las censuras: es lo único que el motor puede leer. */
   function readable(image: HTMLCanvasElement) {
@@ -267,12 +276,9 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
 
   // Al elegir la herramienta, o si cambia lo que se ve, se vuelve a leer.
   useEffect(() => {
-    if (tool !== "text-select" || !shownBase || busy || layer?.key === layerKey) return;
+    if (tool !== "text-select" || !shownBase || busy || given || layer?.key === layerKey) return;
     setRange(null);
-    // Una traducción ya trae dónde quedó cada palabra, si las censuras no cambiaron.
-    if (translation && translation.censors === censors) {
-      return setLayer({ key: layerKey, lines: translation.lines });
-    }
+    running?.abort(); // el motor atiende de una en una
     setBusy("Leyendo el texto…");
     askEngine({ cmd: "ocr", offline }, [readable(shownBase)])
       .then((found) => {
@@ -306,30 +312,56 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
       if (known !== history.doc.translation) show(known);
       return;
     }
+    running?.abort(); // la que se estuviera mejorando se queda como está
     const controller = new AbortController();
+    latest.current = controller;
     setRunning(controller);
     setBusy("Traduciendo…");
+    const index = translations.length;
+    let usable = false;
+    /** La primera vez la enseña; después la cambia en su sitio. */
+    const place = ({ image, lines, blocks }: Pick<Translation, "lines" | "blocks"> & { image: HTMLCanvasElement | null }) => {
+      const made: Translation = { image: image!, lines, blocks, target, censors };
+      const again = usable;
+      setTranslations((list) => (again ? list.map((old, i) => (i === index ? made : old)) : [...list, made]));
+      setRange(null);
+      if (again) return;
+      show(index);
+      setTool("text-select");
+    };
     try {
       const found = await askEngine({ cmd: "translate", target, offline, advanced: advancedRequest() },
         [base, readable(base)], (next) => {
-          setPartial(next);
-          setBusy(`Traduciendo… ${next.done} de ${next.total}`);
+          if (!next.usable) {
+            setPartial(next);
+            return setBusy(`Traduciendo… ${next.done} de ${next.total}`);
+          }
+          // Mientras se elige texto no se mueve; el siguiente avance lo trae todo.
+          if (!usable || !(picked.current || selecting.current)) place(next);
+          usable = true;
+          setBusy("");
+          setImproving(`Mejorando la traducción… ${next.done} de ${next.total}`);
         }, controller.signal);
-      setTranslations([...translations, { image: found.image!, lines: found.lines, blocks: found.blocks, target, censors }]);
-      show(translations.length);
-      setTool("text-select");
+      place(found);
+      if (usable) setImproved((count) => count + 1);
       if (found.notice) setNotice(found.notice);
     } catch (error) {
-      setNotice(error === CANCELLED ? "Traducción cancelada" : String(error));
+      if (usable) setImproved((count) => count + 1);
+      setNotice(error !== CANCELLED ? String(error)
+        : usable ? "La traducción se queda como está" : "Traducción cancelada");
     } finally {
-      setRunning(null);
-      setPartial(null);
-      setBusy("");
+      if (latest.current === controller) { // si no, lo que se ve ya es de otra
+        setRunning(null);
+        setPartial(null);
+        setImproving("");
+        if (!usable) setBusy("");
+      }
     }
   }
 
   async function censor() {
     if (!base || busy) return;
+    running?.abort();
     setBusy("Buscando datos sensibles…");
     try {
       // También en la original: al volver a ella el dato sigue tapado.
@@ -870,10 +902,12 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
           ))}
         </div>
       )}
-      {(busy || notice) && (
+      {(busy || notice || improving) && (
         <Glass as="p" className="toast arrive" role="status">
-          <span>{busy || notice}</span>
-          {running && <button className="field" onClick={() => running.abort()} title="Esc">Cancelar</button>}
+          <span>{busy || notice || improving}</span>
+          {running && (busy || !notice) && (
+            <button className="field" onClick={() => running.abort()} title="Esc">{busy ? "Cancelar" : "Dejar así"}</button>
+          )}
         </Glass>
       )}
     </div>

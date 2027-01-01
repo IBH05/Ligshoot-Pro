@@ -2,7 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Check, ChevronDown, Copy, Download, Languages, Pin, ScanSearch, ScanText, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { colorFor, COLORS, finish, lensRegion, readAhead, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
+import { colorFor, COLORS, finish, lensRegion, plain, readAhead, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
 import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
@@ -116,6 +116,7 @@ export function Overlay({ index }: { index: number }) {
     const { items, rect, result, busy, language } = now.current;
     if (!rect || busy) return;
     const mine = ++turn.current;
+    work.current?.stop.abort(); // la traducción que se estuviera mejorando se queda como está
     const offline = localStorage.getItem("offline") === "1";
     setProblem("");
     const stop = new AbortController();
@@ -137,15 +138,24 @@ export function Overlay({ index }: { index: number }) {
         await navigator.clipboard.writeText(found.text);
         setResult({ text: found.text, notice: found.notice || "Texto copiado" });
       } else {
-        const found = await translateRegion(rect, items, language, offline, ({ image, done, total }) => {
+        const found = await translateRegion(rect, items, language, offline, ({ image, done, total, usable, lines }) => {
           if (mine !== turn.current) return;
+          if (usable) {
+            // Ya se puede copiar o guardar: lo que falta solo la mejora.
+            setBusy("");
+            return setResult({ text: plain(lines), image, notice: `Mejorando la traducción… ${done} de ${total}` });
+          }
           setPartial(image);
           setBusy(`${translating} ${done} de ${total} · Esc cancela`);
         }, signal);
         if (mine === turn.current) setResult(found);
       }
     } catch (error) {
-      if (mine === turn.current) setProblem(String(error));
+      if (mine === turn.current) {
+        // Con la rápida a la vista, un fallo al mejorarla no la quita.
+        if (now.current.result) setResult({ ...now.current.result, notice: String(error) });
+        else setProblem(String(error));
+      }
     } finally {
       if (mine === turn.current) {
         work.current = null;

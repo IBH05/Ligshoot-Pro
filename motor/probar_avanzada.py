@@ -31,6 +31,13 @@ LONG = [f"The {thing} number {i} could not be delivered because nobody was at ho
                                           for d in ("Monday", "Tuesday", "Friday", "Sunday")], 1)]
 
 
+SCREEN = [f"{start} {end}" for start in (
+    "Before you leave the office, please", "If the alarm rings at night,", "When the guests arrive,",
+    "As soon as the rain stops,", "To keep your account safe,")
+    for end in ("turn off every light on the second floor.", "call the number written on the door.",
+                "write your name in the blue notebook.", "ask the neighbours for the spare key.")]
+
+
 def picture(texts):
     image = np.full((20 + 100 * len(texts), 1400, 4), 255, np.uint8)
     for row, text in enumerate(texts):
@@ -59,7 +66,7 @@ def main():
     def start():
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment)
 
-    partials = []
+    partials, usable = [], []
 
     def send(request, payload=b""):
         motor.stdin.write(json.dumps({**request, "bytes": len(payload)}).encode() + b"\n" + payload)
@@ -68,12 +75,15 @@ def main():
     def ask(request, payload=b"", arrived=lambda: None):
         send(request, payload)
         partials.clear()
+        usable.clear()
         while True:
             response = json.loads(motor.stdout.readline())
             motor.stdout.read(response["bytes"])
             if not response.get("partial"):
                 return response
             partials.append((time.monotonic(), response["done"], response["total"]))
+            if response["usable"]:
+                usable.append((time.monotonic(), [line["text"] for line in response["lines"]]))
             arrived()
 
     image = picture(TEXTS)
@@ -122,6 +132,27 @@ def main():
     check(answer.get("stopped") and 0 <= took < 2, "cancelar responde enseguida")
     translate("justo después de cancelar", "de")
     check(servers() == 1, "el modelo sigue abierto")
+
+    # Con la rápida descargada se ve primero ella, y luego se mejora en su sitio.
+    check(ask({"cmd": "download", "target": "es"})["ok"], "empieza la descarga de la rápida")
+    while (state := ask({"cmd": "status"}))["target"]:
+        time.sleep(1)
+    check(state["installed"]["es"], f"la rápida está descargada {state['error']}")
+    page = picture(SCREEN)
+    for turn in ("recién descargada", "con todo abierto"):
+        if turn == "con todo abierto":
+            page = picture([text.replace(" the ", " that ") for text in SCREEN])
+        begun = time.monotonic()
+        answer = ask({"cmd": "translate", "width": page.shape[1], "height": page.shape[0], "target": "es",
+                      "offline": True, "advanced": "auto", "progress": True}, page.tobytes() * 2)
+        total = time.monotonic() - begun
+        final = [line["text"] for line in answer.get("lines", [])]
+        check(answer["ok"] and usable, f"la rápida llega antes {answer.get('error', '')}")
+        same = sum(line in usable[0][1] for line in final)
+        print(f"dato  {len(SCREEN)} párrafos, {turn}: la rápida a los {usable[0][0] - begun:.1f} s, mejorada a los "
+              f"{total:.1f} s · {len(usable)} avances · {len(final) - same} de {len(final)} renglones cambian · "
+              f"aviso: {answer.get('notice')!r}")
+        check(len(usable[0][1]) >= len(SCREEN) and not answer["notice"], "la primera ya está entera")
 
     motor.kill()            # como hace la app al cerrarlo por inactividad
     motor.wait()

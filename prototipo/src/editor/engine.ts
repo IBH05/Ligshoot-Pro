@@ -56,6 +56,10 @@ export interface Halfway {
   image: HTMLCanvasElement;
   done: number;
   total: number;
+  /** Ya está todo traducido con la rápida y ahora se va mejorando: se puede usar tal cual. */
+  usable: boolean;
+  lines: Line[];
+  blocks: Block[];
 }
 
 function unpack(buffer: ArrayBuffer) {
@@ -73,7 +77,8 @@ function patched(under: HTMLCanvasElement, buffer: ArrayBuffer): Halfway {
   const context = image.getContext("2d")!;
   context.drawImage(under, 0, 0);
   context.putImageData(new ImageData(pixels, json.width, json.height), json.x, json.y);
-  return { image, done: json.done, total: json.total };
+  const { done, total, usable = false, lines = [], blocks = [] } = json;
+  return { image, done, total, usable, lines, blocks };
 }
 
 /** Quien ha leído o traducido hace poco seguramente lo repita. */
