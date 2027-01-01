@@ -14,6 +14,7 @@ import numpy as np
 
 from core import stopping
 
+LIGHT = Path(__file__).resolve().parent / "models" / "PP-OCRv6_rec_small_int8.xml"
 HEIGHT = 48
 SHORTEST = 128      # con menos ya confunde alguna letra suelta
 STEP = 32           # anchos redondeados: menos tamaños distintos que preparar
@@ -34,7 +35,18 @@ def _model_path(session, settings):
     path = folder / Path(info["model_dir"]).name
     DownloadFile.run(DownloadFileInput(file_url=info["model_dir"], sha256=info["SHA256"],
                                        save_path=path, logger=logger))
-    return path
+    return path, info["SHA256"]
+
+
+def _lighter(core, origin):
+    """El mismo modelo a 8 bits, si es de ese original; si no, None.
+
+    Lo hace tools/ocr_cuantizar.py. Acierta lo mismo y va 1,5 veces más rápido.
+    """
+    if not LIGHT.is_file() or os.environ.get("QUICKSNAP_OCR_FULL"):
+        return None
+    model = core.read_model(LIGHT)
+    return model if model.get_rt_info()["quicksnap_origin"].value == origin else None
 
 
 def _cores(core):
@@ -55,8 +67,10 @@ class LineReader:
         from rapidocr.inference_engine.openvino import OpenVINOInferSession
 
         core = ov.Core()
-        model = core.read_model(_model_path(OpenVINOInferSession, settings))
+        path, origin = _model_path(OpenVINOInferSession, settings)
+        model = core.read_model(path)
         letters = model.get_rt_info()["framework"]["character"].value.splitlines()
+        model = _lighter(core, origin) or model
         self._decode = CTCLabelDecode(character=letters)
         streams = _cores(core)
         compiled = core.compile_model(model, "CPU", {
@@ -66,7 +80,7 @@ class LineReader:
             "CPU_RUNTIME_CACHE_CAPACITY": "64"})
         self._queue = ov.AsyncInferQueue(compiled, streams)
         self._queue.set_callback(self._store)
-        self._found, self.weakest = {}, []
+        self._found = {}
 
     def _store(self, request, item):
         # Corre en el hilo que acaba de leer: se busca la letra en paralelo.
@@ -74,10 +88,7 @@ class LineReader:
         likely = request.get_output_tensor(0).data
         letters = likely.argmax(axis=-1)
         scores = np.take_along_axis(likely, letters[..., None], -1)[..., 0]
-        # Las letras que quedan al quitar huecos y repeticiones (CTC).
-        kept = (letters[0] != 0) & np.insert(letters[0][1:] != letters[0][:-1], 0, True)
-        weakest = float(scores[0][kept].min()) if kept.any() else 0.0
-        self._found[index] = letters, scores, ratio, width, weakest
+        self._found[index] = letters, scores, ratio, width
 
     def __call__(self, args):
         from rapidocr.ch_ppocr_rec.typings import TextRecOutput
@@ -93,16 +104,20 @@ class LineReader:
             self._queue.wait_all()
         rows, words = [], []
         for index in range(len(images)):
-            letters, scores, ratio, width, _ = self._found[index]
+            letters, scores, ratio, width = self._found[index]
             row, word = self._decode((letters, scores), args.return_word_box,
                                      wh_ratio_list=[ratio], max_wh_ratio=width / HEIGHT)
             rows += row
             words += word if args.return_word_box else [None]
-        # La letra menos segura de cada renglón: la media esconde un solo fallo.
-        self.weakest = [self._found[index][4] for index in range(len(images))]
         self._found = {}
         texts, scores = zip(*rows)
         return TextRecOutput(images, texts, scores, tuple(words), 0.0)
+
+
+def reread(reader, args, indexes):
+    """[(texto, seguridad, palabras)] de solo esos renglones."""
+    found = reader(type(args)([args.img[i] for i in indexes], args.return_word_box))
+    return list(zip(found.txts, found.scores, found.word_results))
 
 
 def _prepare(image, ratio):

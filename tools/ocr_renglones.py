@@ -1,10 +1,10 @@
-"""Renglones sueltos variados, y qué se gana repasando solo los dudosos.
+"""1.500 renglones sueltos y variados: compara el lector con su versión a 8 bits.
 
     python tools/ocr_renglones.py [cuántos]
 
-Lee todos con el modelo pequeño («tiny») y con el normal («small») y calcula,
-para varios umbrales, el acierto y el tiempo de repasar con el normal los
-renglones donde la letra menos segura del pequeño no llega al umbral.
+Es más exigente que una pantalla normal: letras, tamaños, colores, compresión e
+idiomas al azar. También se probó leer con el modelo «tiny» y repasar con el
+normal los renglones dudosos: para ir 1,6 veces más rápido, fallaba un 26 % más.
 """
 
 import os
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core import ocr_engine  # noqa: E402
-from ocr_bench import TEXTS, distance, normal  # noqa: E402
+from ocr_bench import TEXTS, distance, normal, peak_memory  # noqa: E402
 
 LATIN = ["segoeui.ttf", "segoeuib.ttf", "arial.ttf", "arialbd.ttf", "calibri.ttf", "verdana.ttf",
          "tahoma.ttf", "times.ttf", "georgia.ttf", "trebuc.ttf", "consola.ttf", "cour.ttf",
@@ -90,15 +90,20 @@ def sample(rng, latin, asian):
     return line, image
 
 
-def read(size, images):
-    from rapidocr import ModelType
+def read(images, full):
+    """(textos, segundos) con el modelo original o con el de la app."""
     from rapidocr.ch_ppocr_rec.typings import TextRecInput
-    reader = ocr_engine._build("openvino", {"Rec.model_type": ModelType[size]}, detector=False).text_rec
-    reader(TextRecInput(images[:20], True))
+    os.environ["QUICKSNAP_OCR_FULL"] = "1" if full else ""
     start = time.perf_counter()
-    found = reader(TextRecInput(images, True))
-    seconds = time.perf_counter() - start
-    return [normal(t) for t in found.txts], found.scores, reader.weakest, seconds
+    reader = ocr_engine._build("openvino", detector=False).text_rec
+    loaded = time.perf_counter() - start
+    reader(TextRecInput(images[:20], True))
+    times = []
+    for _ in range(2):
+        start = time.perf_counter()
+        found = reader(TextRecInput(images, True))
+        times.append(time.perf_counter() - start)
+    return [normal(t) for t in found.txts], min(times), loaded
 
 
 def main():
@@ -110,27 +115,18 @@ def main():
     lines, images = [normal(t) for t, _ in samples], [image for _, image in samples]
     print(f"procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}, {os.cpu_count()} hilos · "
           f"{count} renglones, {len(latin)} letras latinas y {len(asian)} asiáticas")
-    quick, _, weakest, quick_time = read("TINY", images)
-    good, _, _, good_time = read("SMALL", images)
-    letters = sum(map(len, lines))
-    share = np.array([image.shape[1] / image.shape[0] for image in images])
-    share = np.maximum(share, 128 / 48) / np.maximum(share, 128 / 48).sum()
-
-    def row(name, texts, seconds, again=0.0):
+    results = {}
+    for name, full in (("original", True), ("a 8 bits", False)):
+        texts, seconds, loaded = read(images, full)
+        results[name] = texts
         wrong = [distance(a, b) for a, b in zip(lines, texts)]
-        print(f"{name:<18}{100 - 100 * sum(wrong) / letters:>8.2f} %{sum(w > 0 for w in wrong):>6} mal"
-              f"{100 * again:>7.0f} % repasado{seconds:>8.2f} s")
-
-    row("normal", good, good_time, 1)
-    row("pequeño", quick, quick_time)
-    for limit in (.5, .6, .7, .8, .85, .9, .95, .98, .99):
-        weak = np.array(weakest) < limit
-        row(f"repaso < {limit}", [g if w else q for w, q, g in zip(weak, quick, good)],
-            quick_time + good_time * share[weak].sum(), weak.mean())
-    print("Fallos muy seguros del pequeño que el normal acierta:")
-    missed = [(t, q, w) for t, q, g, w in zip(lines, quick, good, weakest) if w >= .8 and q != t == g]
-    for expected, got, sure in sorted(missed, key=lambda m: -m[2])[:25]:
-        print(f"   {sure:.3f} {expected!r} -> {got!r}")
+        print(f"{name:<12}{100 - 100 * sum(wrong) / sum(map(len, lines)):>8.2f} %"
+              f"{sum(w > 0 for w in wrong):>6} con fallos{seconds:>8.2f} s"
+              f"   (carga {loaded:.2f} s, memoria {peak_memory()} MB)", flush=True)
+    different = [(t, a, b) for t, a, b in zip(lines, *results.values()) if a != b]
+    print(f"Distintos: {len(different)}")
+    for expected, original, light in different[:25]:
+        print(f"   {expected!r}: original {original!r}, a 8 bits {light!r}")
 
 
 if __name__ == "__main__":

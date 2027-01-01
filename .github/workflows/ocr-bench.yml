@@ -6,6 +6,7 @@ on:
     paths:
       - tools/ocr_bench.py
       - tools/ocr_renglones.py
+      - tools/ocr_cuantizar.py
       - core/ocr_engine.py
       - core/line_reader.py
       - .github/workflows/ocr-bench.yml
@@ -28,9 +29,13 @@ jobs:
       - run: python tools/ocr_bench.py
 
   renglones:
-    name: Repasar solo los dudosos
+    name: A 8 bits (${{ matrix.copy }})
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]     # cada máquina puede traer otro procesador
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -38,4 +43,6 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - run: python -m pip install nncf
+      - run: python tools/ocr_cuantizar.py
       - run: python tools/ocr_renglones.py

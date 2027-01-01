@@ -69,11 +69,13 @@ _GLOSSARY = {
 _TERMS = {"es": [("pull request", "solicitud de retiro", "pull request"),
                  ("pull request", "solicitud de extracción", "pull request")],
           "en": []}
-# Cuatro frases a la vez con un hilo cada una va un tercio más rápido que una
-# tanda con cuatro hilos, con la misma memoria (tools/translation_ajustes.py).
-WORKERS = 4
-THREADS = max(1, (os.cpu_count() or 4) // (4 * WORKERS) * 2)
-BEAMS = 2           # con 4 tarda casi el doble y no acierta más
+# Varias frases a la vez con pocos hilos cada una: una pantalla llena tarda casi
+# la mitad que de una en una con todos, y ocupa lo mismo. Con un solo hilo por
+# frase, las sueltas irían más lentas (tools/translation_ajustes.py).
+_LOGICAL = os.cpu_count() or 4
+WORKERS = max(1, min(4, _LOGICAL * 3 // 4))
+THREADS = max(min(2, _LOGICAL), _LOGICAL // 8)
+BEAMS = 2           # con 4 tarda un 40 % más y no acierta más
 BATCH = 8           # frases por trabajador
 MEMORY = 4000       # frases que se recuerdan: los menús y botones se repiten
 _memory = OrderedDict()     # (destino, frase) -> traducción

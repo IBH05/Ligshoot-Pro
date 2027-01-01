@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from core import capture, stopping
+from core.line_reader import LineReader, reread
 
 # OpenVINO manda datos de uso a Google Analytics solo con importarlo. Sin este
 # paquete usa su sustituto, que no envía nada.
@@ -202,7 +203,6 @@ def _build(backend, overrides=None, detector=True):
         params["EngineConfig.onnxruntime.intra_op_num_threads"] = THREADS
     engine = RapidOCR(params={**params, **(overrides or {})})
     if backend == "openvino":       # varios renglones a la vez
-        from core.line_reader import LineReader
         with ThreadPoolExecutor(1) as other:    # los dos modelos a la vez
             loading = other.submit(engine._load_det_model) if detector else None
             engine.text_rec = LineReader(engine.cfg.Rec)
@@ -271,12 +271,10 @@ class _TwoAlphabets:
         """Relee esos renglones; True si alguno estaba en cirílico."""
         if not indexes:
             return False
-        other = _slavic_reader()(type(args)([args.img[i] for i in indexes],
-                                            args.return_word_box))
         changed = False
-        for i, *row in zip(indexes, other.txts, other.scores, other.word_results):
+        for i, row in zip(indexes, reread(_slavic_reader(), args, indexes)):
             if row[1] >= TRUST and _mostly_cyrillic(row[0]):
-                rows[i], changed = tuple(row), True
+                rows[i], changed = row, True
         return changed
 
 
