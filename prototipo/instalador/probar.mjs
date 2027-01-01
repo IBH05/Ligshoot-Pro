@@ -89,7 +89,9 @@ try {
   let begun = Date.now();
   const install = spawnSync(before.file, ["/S"]);
   console.log(`dato  instalar: ${Math.round((Date.now() - begun) / 1000)} s`);
-  check(install.status === 0 && !installed().length, `instala sin permisos de administrador (${install.status}) ${installed()}`);
+  check(install.status === 0 && !installed().length, `instala (${install.status}) ${installed()}`);
+  // El equipo de la prueba ya es administrador: lo que vale es lo que el instalador declara.
+  check(readFileSync(before.file).subarray(0, 1 << 20).includes('requestedExecutionLevel level="asInvoker"'), "no pide permisos de administrador");
   check(registered("DisplayVersion") === before.version, `Windows la apunta como ${registered("DisplayVersion")}`);
   const shortcut = join(process.env.APPDATA, "Microsoft/Windows/Start Menu/Programs/QuickSnap.lnk");
   check(existsSync(shortcut), "sale en el menú Inicio");

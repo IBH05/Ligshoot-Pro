@@ -172,6 +172,24 @@ jobs:
             node instalador/manifiesto.mjs listo/*-setup.exe "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version" > listo/novedades.txt
           fi
           ls -la listo
+      # El que se publica, tal cual: comprimido y sin puerto de depuración.
+      - name: Instalarlo y abrirlo
+        timeout-minutes: 8
+        run: |
+          $setup = (Get-ChildItem listo/*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\QuickSnap"
+          $time = Measure-Command { $done = Start-Process $setup '/S' -Wait -PassThru }
+          "dato  instalar: $([int]$time.TotalSeconds) s, código $($done.ExitCode)"
+          if ($done.ExitCode -or !(Test-Path "$app\motor\motor.exe")) { exit 1 }
+          "dato  ocupa $([int]((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          $open = Start-Process "$app\quicksnap-prototipo.exe" -PassThru
+          Start-Sleep 15
+          if ($open.HasExited) { "FALLA se cerró sola ($($open.ExitCode))"; exit 1 }
+          "ok    se abre y sigue abierta"
+          Start-Process "$app\uninstall.exe" '/S' -Wait
+          for ($i = 0; (Test-Path $app) -and $i -lt 60; $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { "FALLA quedan restos"; exit 1 }
+          "ok    se desinstala con la app abierta"
       - uses: actions/upload-artifact@v6
         with:
           name: instalador
