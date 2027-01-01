@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { X } from "lucide-react";
 import { useState } from "react";
 import type { Entry } from "./types";
 
@@ -41,7 +42,7 @@ export function History({ entries, version, onOpen }: Props) {
                 </small>
               </button>
               <button className="delete" onClick={() => remove(entry.id)} aria-label={`Borrar la captura del ${date}`}>
-                ✕
+                <X />
               </button>
             </li>
           );

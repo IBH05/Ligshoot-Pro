@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { Glass } from "./Glass";
 import { apply, applyAll, pieces, type Match } from "./corrections";
 
 interface Selection {
@@ -144,7 +145,7 @@ export function Speller() {
           </li>
         ))}
       </ul>
-      <footer>
+      <Glass as="footer" className="actions">
         <button disabled={!matches.length} onClick={() => change(applyAll(text, matches))}>
           Corregir todo
         </button>
@@ -154,7 +155,7 @@ export function Speller() {
             Reemplazar
           </button>
         )}
-      </footer>
+      </Glass>
     </main>
   );
 }

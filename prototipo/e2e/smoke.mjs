@@ -119,6 +119,21 @@ try {
   await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
   await sleep(400);
   desktop("2-region");
+  // Windows Server viene sin transparencias: se mira también el cristal que vería un equipo normal.
+  const glass = await overlay.evaluate(async () => {
+    const root = document.documentElement;
+    const plain = root.hasAttribute("data-solid");
+    const filter = () => getComputedStyle(document.querySelector(".toolbar .glass"), "::before").backdropFilter;
+    const now = filter();
+    root.removeAttribute("data-solid");
+    const full = filter();
+    root.toggleAttribute("data-solid", plain);
+    const map = new Image();
+    map.src = document.querySelector("feImage").getAttribute("href");
+    return { plain, now, full, map: await map.decode().then(() => map.naturalWidth > 0, () => false) };
+  });
+  check(glass.full.startsWith("url(") && glass.map && (glass.now === "none") === glass.plain,
+    `la barra es de cristal (${glass.plain ? "aquí opaca: Windows sin transparencias" : "con desenfoque"})`);
   system("enter");
   const report = await until("la captura copiada", async () => (await state()).reports.at(-1));
   check(!report.error, `sin error al copiar ${report.error ?? ""}`);
@@ -756,6 +771,11 @@ try {
     { encoding: "utf8" });
   check(run().includes("--oculto"), "queda apuntado al inicio de Windows, en la bandeja");
   await main.screenshot({ path: join(out, "8-ajustes.png") });
+  for (const [name, theme] of [["Claro", "light"], ["Oscuro", "dark"]]) {
+    await main.getByRole("button", { name }).click();
+    const seen = await Promise.all([main, overlay].map((page) => page.evaluate(() => document.documentElement.dataset.theme)));
+    check(seen.join() === `${theme},dark`, `tema ${name.toLowerCase()}: cambia la ventana y la captura sigue oscura`);
+  }
   await main.getByRole("button", { name: /Volver/ }).click();
 
   const stored = await main.locator(".history li").count();

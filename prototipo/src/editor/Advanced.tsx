@@ -34,6 +34,7 @@ export function Advanced({ models, ask }: { models: Models; ask: (request: Recor
           <em role="status">{percent < 100 ? `Descargando… ${percent} %` : "Ajustando a tu equipo…"}</em>
         ) : advanced.installed ? (
           <button
+            className={removing ? "danger" : "field"}
             onBlur={() => setRemoving(false)}
             onClick={() => (removing ? (setRemoving(false), ask({ cmd: "remove" })) : setRemoving(true))}
           >

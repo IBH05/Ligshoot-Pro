@@ -1,70 +1,84 @@
-.editor {
-  position: fixed; inset: 0; display: grid;
-  grid-template: "top top" auto "rail board" 1fr "foot foot" auto / 92px 1fr;
-}
-.editor header {
-  grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px;
-  border-bottom: 1px solid var(--line); background: var(--card);
-}
-.editor button:disabled { opacity: 0.35; cursor: default; }
-.editor .space { flex: 1; }
-.editor .group { display: flex; gap: 6px; margin-left: auto; }
-.editor select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
-.links { position: fixed; left: 104px; right: 12px; bottom: 56px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
-.links button { pointer-events: auto; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--card); border: 1px solid var(--accent); }
-.versions { grid-area: board; justify-self: center; align-self: start; z-index: 2; margin-top: 10px; display: flex; gap: 4px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0008; }
-.versions button.active { background: var(--accent); color: #fff; }
-.original { position: absolute; z-index: 1; max-width: 360px; width: max-content; padding: 8px 10px; font-size: 13px; line-height: 1.35; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 8px 24px #0009; pointer-events: none; }
-.textline, .textpick { position: absolute; pointer-events: none; border-radius: 2px; }
-.textline { background: #5b8cff1f; }
-.textpick { background: #5b8cff6b; }
-.editor .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #ffffff30; flex: none; }
-.editor .swatch.active { outline: 2px solid var(--text); outline-offset: 2px; }
-.editor input[type="range"] { width: 90px; margin-left: 8px; accent-color: var(--accent); }
-.editor nav {
-  grid-area: rail; display: grid; grid-template-columns: repeat(2, 40px); justify-content: center;
-  align-content: start; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line); background: var(--card); overflow-y: auto;
-}
-.editor nav button { padding: 9px; color: var(--muted); }
-.editor nav button.active { background: var(--accent); color: #fff; }
-/* `margin: auto` centra sin recortar lo que se sale al ampliar. */
-.board { grid-area: board; display: flex; overflow: auto; min-width: 0; min-height: 0; }
+/* La imagen llega de borde a borde y los controles flotan encima. El relleno del
+ * tablero es el sitio de los controles: ajustada a la ventana, la imagen no los toca. */
+.editor { position: fixed; inset: 0; overflow: hidden; }
+.board { position: absolute; inset: 0; display: flex; overflow: auto; padding: 68px 16px 64px 112px; }
 .board.panning { cursor: grab; }
-.paper { position: relative; flex: none; margin: auto; box-shadow: 0 18px 60px #000a; }
+.editor > header, .editor > footer {
+  position: absolute; z-index: 3; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none;
+}
+.editor > header { top: 12px; }
+.editor > footer { bottom: 12px; align-items: flex-end; }
+.editor > header > *, .editor > footer > * { pointer-events: auto; }
+.editor .space { flex: 1; pointer-events: none; }
+.editor select { min-height: 34px; }
+.editor .back { width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+
+/* Herramientas, color y grosor: todo lo de dibujar, junto. */
+.editor nav {
+  position: absolute; z-index: 3; left: 12px; top: 50%; translate: 0 -50%; width: 88px; border-radius: 26px;
+}
+.editor nav > div {
+  display: grid; grid-template-columns: repeat(2, 36px); gap: 2px; padding: 7px; justify-content: center;
+  max-height: calc(100vh - 136px); overflow-y: auto; scrollbar-width: none;
+}
+.editor nav button:not(.tint) { width: 36px; min-height: 34px; padding: 0; border-radius: 19px; }
+.editor nav button.active:not(.tint) { color: #fff; background: var(--accent); box-shadow: inset 0 1px 0 #ffffff59; }
+.editor nav .style {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 18px); justify-content: space-between; row-gap: 3px;
+  margin-top: 5px; padding: 8px 0 0; border-top: 0.5px solid var(--line);
+}
+.editor nav .tint { width: 18px; min-height: 20px; }
+.editor nav .tint::before { width: 15px; height: 15px; }
+.editor nav .tint.active { box-shadow: none; }
+.editor nav .tint.active::before { scale: 1; outline: 2px solid var(--text); outline-offset: 1.5px; }
+.editor nav input { grid-column: 1 / -1; width: 100%; min-width: 0; height: 24px; }
+
+.editor > footer .actions { font-size: 12px; }
+.editor > footer .actions button { font-size: 12px; min-height: 30px; padding-inline: 11px; }
+.editor > footer .actions button.round { width: 30px; padding: 0; }
+.editor > footer .actions span { color: var(--muted); padding-inline: 10px 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.editor .level { min-width: 58px; font-variant-numeric: tabular-nums; }
+
+.links { position: absolute; z-index: 2; left: 112px; right: 12px; bottom: 64px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: none; }
+.links button { pointer-events: auto; max-width: 320px; overflow: hidden; text-overflow: ellipsis; color: var(--accent-text); background: var(--panel); box-shadow: inset 0 0 0 0.5px var(--line), 0 6px 20px var(--shadow); }
+.links button:hover { background: var(--panel); filter: brightness(1.15); }
+/* `margin: auto` centra sin recortar lo que se sale al ampliar. */
+.paper { position: relative; flex: none; margin: auto; box-shadow: 0 0 0 0.5px var(--edge), 0 18px 60px var(--shadow); }
 .paper canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-.outline { position: absolute; outline: 1.5px dashed var(--accent); outline-offset: 4px; pointer-events: none; }
+.original {
+  position: absolute; z-index: 1; max-width: 360px; width: max-content; padding: 9px 13px; font-size: 13px; line-height: 1.4;
+  background: var(--panel); border-radius: 14px; box-shadow: inset 0 0 0 0.5px var(--line), 0 10px 30px var(--shadow); pointer-events: none;
+}
+.textline, .textpick { position: absolute; pointer-events: none; border-radius: 2px; }
+.textline { background: #2f83ff1f; }
+.textpick { background: #2f83ff6b; }
+.outline { position: absolute; outline: 1.5px dashed #2f83ff; outline-offset: 4px; pointer-events: none; }
 .dot {
-  position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; pointer-events: none;
-  background: #fff; border: 1.5px solid var(--accent); border-radius: 2px;
+  position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; pointer-events: none;
+  background: #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #2f83ff, 0 2px 6px #0006;
 }
-.cropbox {
-  position: absolute; outline: 1.5px solid #fff; pointer-events: none;
-  box-shadow: 0 0 0 100vmax #000a;
-}
+.cropbox { position: absolute; outline: 1.5px solid #fff; pointer-events: none; box-shadow: 0 0 0 100vmax #000a; }
 .paper:has(.cropbox) { overflow: hidden; }
+/* La letra con la que se graba en la imagen. */
 .paper textarea {
   position: absolute; font-family: "Segoe UI", system-ui, sans-serif; font-weight: 600; line-height: 1.25;
   min-width: 10ch; field-sizing: content; resize: none; overflow: hidden; user-select: text;
-  background: #14161c99; border: 1px solid var(--accent); border-radius: 4px; outline: none;
+  background: #14161c99; border: 1px solid #2f83ff; border-radius: 4px; outline: none;
 }
 .toast {
-  position: fixed; bottom: 52px; left: 50%; transform: translateX(-50%); max-width: 90%;
-  font-size: 13px; background: #14161cf0; border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px;
+  position: absolute; z-index: 4; top: 68px; left: 50%; transform: translateX(-50%); max-width: min(90%, 640px);
+  display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 540; border-radius: 24px; padding: 10px 18px; --tint: 0.7;
 }
-.toast button { margin-left: 12px; padding: 3px 9px; font-size: 12px; border: 1px solid var(--line); }
-.editor footer {
-  grid-area: foot; display: flex; align-items: center; gap: 6px; padding: 4px 14px; font-size: 12px; color: var(--muted);
-  border-top: 1px solid var(--line); background: var(--card);
-}
-.editor footer button { font-size: 12px; padding: 5px 9px; }
+.toast button { min-height: 28px; margin: -4px -10px -4px 0; }
+
 .offline {
-  position: fixed; bottom: 48px; left: 104px; width: min(340px, calc(100vw - 90px));
-  display: flex; flex-direction: column; gap: 10px; padding: 14px; font-size: 13px;
-  background: #171a22; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 50px #000a;
+  position: absolute; z-index: 4; bottom: 64px; left: 112px; width: 370px; max-height: calc(100vh - 84px); overflow-y: auto;
+  padding: 18px; font-size: 13px; border-radius: 28px; transform-origin: 0 100%; --tint: 0.8;
 }
-.offline div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
-.offline button { white-space: nowrap; }
+.offline > * + * { margin-top: 10px; }
+.offline > b { display: block; font-size: 15px; font-weight: 640; }
+.offline > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
 .offline em, .offline small { font-style: normal; color: var(--muted); }
-.advanced { display: flex; flex-direction: column; gap: 8px; }
-.offline .advanced { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.offline label { display: flex; gap: 8px; align-items: center; }
+.offline > small { display: block; font-size: 11.5px; }
+.offline .advanced { padding-bottom: 14px; border-bottom: 0.5px solid var(--line); }
+.offline > label { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 14px; align-items: center; }
