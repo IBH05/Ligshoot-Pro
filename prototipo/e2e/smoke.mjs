@@ -266,6 +266,15 @@ try {
     await sleep(600);
     system("drag", { X: TEXT.X, Y: TEXT.Y, X2: TEXT.X + TEXT.X2 - 1, Y2: TEXT.Y + TEXT.Y2 - 1 });
     await overlay.locator(".toolbar").waitFor({ timeout: 8000 });
+    // Ya se ha leído texto hoy: la zona se va leyendo sola mientras se decide.
+    await sleep(2500);
+    system("clear");
+    const asked = Date.now();
+    await overlay.keyboard.press("t");
+    await overlay.getByText("Texto copiado").waitFor({ timeout: 30000 });
+    const ahead = system("clipboardtext");
+    check(/weather/i.test(ahead), `lee una zona ya marcada en ${Date.now() - asked} ms: ${ahead.replace(/\s+/g, " ")}`);
+    await overlay.keyboard.press("Escape");
     system("enter");
     await until("la cuarta captura", async () => (await state()).reports.length === 4);
     target.kill();

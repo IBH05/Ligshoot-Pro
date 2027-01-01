@@ -80,13 +80,6 @@ function patched(under: HTMLCanvasElement, buffer: ArrayBuffer): Halfway {
 const HABIT_MS = 2 * 60 * 60 * 1000;
 export const usesText = (now = Date.now()) => now - Number(localStorage.getItem("textUsed")) < HABIT_MS;
 
-/** Abre el motor y carga el lector mientras se decide qué hacer con la región.
- *  Solo si se viene usando: abierto ocupa memoria hasta que se cierra por falta de uso. */
-export function warmEngine(target: string, offline: boolean) {
-  if (!usesText()) return;
-  void askEngine({ cmd: "warm", target, offline, advanced: advancedRequest() }).catch(() => undefined);
-}
-
 /** Con esto falla lo que se cancela. */
 export const CANCELLED = "Cancelado";
 
@@ -99,7 +92,7 @@ export async function askEngine<T = Reply>(
   signal?: AbortSignal,
 ) {
   if (signal?.aborted) throw CANCELLED;
-  if (images.length) localStorage.setItem("textUsed", String(Date.now()));
+  if (images.length && request.cmd !== "warm") localStorage.setItem("textUsed", String(Date.now()));
   const id = crypto.randomUUID();
   const parts = images.map((c) => c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data);
   const body = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));

@@ -147,6 +147,15 @@ class WarmTest(unittest.TestCase):
         self.assertEqual(self.warm(azure=azure), (False, False))
         self.assertEqual(self.warm(azure=azure, offline=True), (True, True))
 
+    def test_reads_ahead_here_but_never_sends_it_out(self):
+        request = {"cmd": "warm", "target": "es", "width": 4, "height": 3}
+        with mock.patch.object(motor.ocr_engine, "recognize") as read, \
+                mock.patch.object(motor.azure, "read") as sent:
+            motor.handle(request, bytes(48))
+            self.assertEqual(read.call_args.args[0].shape, (3, 4, 3))
+            motor.handle({**request, "azure": {"read": {"key": "x"}}}, bytes(48))
+        self.assertEqual((read.call_count, sent.call_count), (1, 0))
+
 
 class MotorTest(unittest.TestCase):
     def setUp(self):

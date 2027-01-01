@@ -1,8 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { colorFor, COLORS, finish, lensRegion, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
-import { LANGUAGES, savedLanguage, saveLanguage, warmEngine } from "./editor/engine";
+import { colorFor, COLORS, finish, lensRegion, readAhead, readRegion, share, TOOLS, translateRegion, WIDTH } from "./annotate";
+import { LANGUAGES, savedLanguage, saveLanguage } from "./editor/engine";
 import { Icon } from "./editor/icons";
 import { bounds, nextStep, type Item, type Kind, type Point } from "./editor/model";
 import { render } from "./editor/render";
@@ -19,6 +19,7 @@ type Quick = "read" | "translate" | "lens";
 
 const LOUPE_PIXELS = 15;
 const LOUPE_SIZE = 135;
+const AHEAD_MS = 200; // la región aún se puede estar ajustando
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
@@ -91,11 +92,22 @@ export function Overlay({ index }: { index: number }) {
     void quick("translate");
   }
 
-  const chosen = !!selection?.pending;
+  // Hay una ventana por monitor: basta con que lo pida una.
+  const ahead = index === 0 && selection?.pending && !selection.dragging && selection.rect;
+  const aheadKey = ahead ? [ahead.x, ahead.y, ahead.width, ahead.height].join() : "";
   useEffect(() => {
-    // Hay una ventana por monitor: basta con que lo pida una.
-    if (chosen && index === 0) warmEngine(savedLanguage(), localStorage.getItem("offline") === "1");
-  }, [chosen, index]);
+    if (!ahead) return;
+    const stop = new AbortController();
+    const timer = setTimeout(() => {
+      if (now.current.busy) return;
+      void readAhead(ahead, now.current.items, now.current.language, localStorage.getItem("offline") === "1", stop.signal)
+        .catch(() => undefined);    // si falla, ya se dirá al pedirlo de verdad
+    }, AHEAD_MS);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [aheadKey]);
 
   async function quick(what: Quick) {
     const { items, rect, result, busy, language } = now.current;

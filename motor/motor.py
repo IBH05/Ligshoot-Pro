@@ -236,13 +236,17 @@ def handle(request, payload, send=None):
         else:
             azure.read(np.full((64, 256, 3), 255, np.uint8), cloud["read"])
         return {}, b""
-    if command == "warm":       # se responde ya; lo que se pida luego espera a que acabe
-        if not cloud.get("read"):
-            ocr_engine.warm_up()
+    if command == "warm":       # se va preparando lo que quizá se pida ahora
         target = request.get("target")
         advanced = advanced_translation.installed() and request.get("advanced")
         if offline and not advanced and offline_translation.installed(target):
             threading.Thread(target=offline_translation.warm, args=(target,), daemon=True).start()
+        if cloud.get("read"):
+            pass                # nada sale del equipo sin que se pida
+        elif payload:           # queda en la caché: pedirla de verdad no la repite
+            ocr_engine.recognize(*_images(payload, int(request["width"]), int(request["height"]), 1))
+        else:
+            ocr_engine.warm_up()
         return {}, b""
     width, height = int(request["width"]), int(request["height"])
     notices = []
