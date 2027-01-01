@@ -51,7 +51,7 @@ def prune_openvino(folder):
 
 if __name__ == "__main__":
     from core import ocr_engine
-    ocr_engine._slavic_engine() # descarga los modelos antes de empaquetarlos
+    ocr_engine._slavic_reader()  # descarga los modelos antes de empaquetarlos
 
     PyInstaller.__main__.run([
         str(ROOT / "main.py"), "--name", "QuickSnap", "--noconsole", "--noconfirm",

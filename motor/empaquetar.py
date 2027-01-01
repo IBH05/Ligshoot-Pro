@@ -13,7 +13,7 @@ from build import UNUSED_MODELS, prune_openvino  # noqa: E402
 from core import ocr_engine  # noqa: E402
 
 if __name__ == "__main__":
-    ocr_engine._slavic_engine() # descarga los modelos antes de empaquetarlos
+    ocr_engine._slavic_reader()  # descarga los modelos antes de empaquetarlos
     PyInstaller.__main__.run([
         str(HERE / "motor.py"), "--name", "motor", "--console", "--noconfirm",
         "--clean", "--paths", str(ROOT),

@@ -138,7 +138,7 @@ def main():
         print(f"{name:<24}{100 * (1 - wrong / size):>7.2f}")
         print("\n".join(examples[:2])) if examples else None
     print(f"{'TOTAL':<24}{100 * (1 - total[0] / total[1]):>7.2f}   "
-          f"{sum(seconds) / len(seconds):.3f} s por imagen, {peak_memory()} MB")
+          f"{sum(seconds) / len(seconds):.3f} s por imagen, {peak_memory()} MB, {ocr_engine.backend}")
 
 
 if __name__ == "__main__":

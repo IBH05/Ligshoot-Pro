@@ -6,6 +6,7 @@ on:
     paths:
       - tools/ocr_bench.py
       - core/ocr_engine.py
+      - core/line_reader.py
       - .github/workflows/ocr-bench.yml
 
 permissions:
