@@ -143,7 +143,10 @@ export function Overlay({ index }: { index: number }) {
           if (usable) {
             // Ya se puede copiar o guardar: lo que falta solo la mejora.
             setBusy("");
-            return setResult({ text: plain(lines), image, notice: `Mejorando la traducción… ${done} de ${total}` });
+            // Con texto marcado en el panel no se cambia; al final llega todo.
+            if (now.current.result && String(getSelection())) return;
+            setResult({ text: plain(lines), image, notice: `Mejorando la traducción… ${done} de ${total}` });
+            return;
           }
           setPartial(image);
           setBusy(`${translating} ${done} de ${total} · Esc cancela`);

@@ -276,9 +276,9 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
 
   // Al elegir la herramienta, o si cambia lo que se ve, se vuelve a leer.
   useEffect(() => {
-    if (tool !== "text-select" || !shownBase || busy || given || layer?.key === layerKey) return;
+    // El motor atiende de una en una: mirar el original no corta lo que se está mejorando.
+    if (tool !== "text-select" || !shownBase || busy || running || given || layer?.key === layerKey) return;
     setRange(null);
-    running?.abort(); // el motor atiende de una en una
     setBusy("Leyendo el texto…");
     askEngine({ cmd: "ocr", offline }, [readable(shownBase)])
       .then((found) => {
@@ -291,7 +291,7 @@ function Workspace({ capture, onBack, work, problem }: Props & { work: Work | nu
         setNotice(String(error));
       })
       .finally(() => setBusy(""));
-  }, [tool, shownBase, layerKey, busy]);
+  }, [tool, shownBase, layerKey, busy, running]);
 
   function show(index: number | null) {
     setRange(null);
