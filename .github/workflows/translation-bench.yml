@@ -6,6 +6,7 @@ on:
     paths:
       - tools/translation_bench.py
       - tools/translation_ajustes.py
+      - tools/interfaz_bench.py
       - core/offline_translation.py
       - .github/workflows/translation-bench.yml
 
@@ -27,3 +28,4 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python tools/translation_bench.py
       - run: python tools/translation_ajustes.py
+      - run: python tools/interfaz_bench.py
