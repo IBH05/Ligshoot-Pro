@@ -2,7 +2,7 @@
 
 RapidOCR lee de seis en seis, rellena todos hasta el más largo y busca la letra
 más probable entre 18.710 fuera del modelo, en un solo hilo. Aquí cada renglón
-va por su cuenta, del más largo al más corto, y el modelo ya da la letra.
+va por su cuenta, del más largo al más corto, y el modelo a 8 bits ya da la letra.
 """
 
 import math
@@ -34,12 +34,12 @@ def _load(core, settings):
     """
     if LIGHT.is_file() and not os.environ.get("QUICKSNAP_OCR_FULL"):
         model = core.read_model(LIGHT)
-        if model.get_rt_info()["quicksnap_origin"].value == _source(settings)[1]:
+        if model.get_rt_info()["quicksnap_origin"].value == source(settings)[1]:
             return model
     return core.read_model(_original(settings))
 
 
-def _source(settings):
+def source(settings):
     """(dirección, SHA-256) del modelo que usa RapidOCR."""
     from rapidocr.inference_engine.base import FileInfo
     from rapidocr.inference_engine.openvino import OpenVINOInferSession
@@ -55,7 +55,7 @@ def _original(settings):
     import rapidocr
     from rapidocr.utils.download_file import DownloadFile, DownloadFileInput
     from rapidocr.utils.log import logger
-    url, sha256 = _source(settings)
+    url, sha256 = source(settings)
     folder = Path(settings.get("model_root_dir") or Path(rapidocr.__file__).parent / "models")
     path = folder / Path(url).name
     DownloadFile.run(DownloadFileInput(file_url=url, sha256=sha256, save_path=path, logger=logger))
@@ -82,6 +82,7 @@ class LineReader:
         model = _load(core, settings)
         letters = model.get_rt_info()["framework"]["character"].value.splitlines()
         self._decode = CTCLabelDecode(character=letters)
+        self._chosen = len(model.outputs) == 2      # (letra, seguridad) ya elegidas
         streams = _cores(core)
         compiled = core.compile_model(model, "CPU", {
             "NUM_STREAMS": str(streams), "INFERENCE_NUM_THREADS": str(streams),
@@ -95,9 +96,12 @@ class LineReader:
     def _store(self, request, item):
         # Corre en el hilo que acaba de leer: se busca la letra en paralelo.
         index, ratio, width = item
-        likely = request.get_output_tensor(0).data
-        letters = likely.argmax(axis=-1)
-        scores = np.take_along_axis(likely, letters[..., None], -1)[..., 0]
+        if self._chosen:
+            letters, scores = (request.get_output_tensor(i).data[None].copy() for i in (0, 1))
+        else:
+            likely = request.get_output_tensor(0).data
+            letters = likely.argmax(axis=-1)
+            scores = np.take_along_axis(likely, letters[..., None], -1)[..., 0]
         self._found[index] = letters, scores, ratio, width
 
     def __call__(self, args):

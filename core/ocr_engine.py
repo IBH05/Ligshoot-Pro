@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from core import capture, stopping
+from core import capture, line_places, stopping, text_finder
 from core.line_reader import LineReader, reread
 
 # OpenVINO manda datos de uso a Google Analytics solo con importarlo. Sin este
@@ -183,6 +183,7 @@ def _build(backend, overrides=None, detector=True):
             "Global.log_level": "critical",
             "Global.use_cls": False,          # el texto de pantalla no gira
             "Global.text_score": 0.0,         # los dudosos se filtran aquí
+            "Global.max_side_len": 100_000,   # los recortes, sin encoger una 4K
             "Det.limit_type": "max",
             "Det.limit_side_len": 1280,     # con menos se pierde texto pequeño
             # La 6 usa un solo modelo para chino, japonés y unos 50 idiomas
@@ -204,11 +205,24 @@ def _build(backend, overrides=None, detector=True):
     engine = RapidOCR(params={**params, **(overrides or {})})
     if backend == "openvino":       # varios renglones a la vez
         with ThreadPoolExecutor(1) as other:    # los dos modelos a la vez
-            loading = other.submit(engine._load_det_model) if detector else None
+            loading = other.submit(_load_finder, engine) if detector else None
             engine.text_rec = LineReader(engine.cfg.Rec)
             if loading:
                 loading.result()
+    engine.crop_text_regions = line_places.cut
+    engine.calc_word_boxes = line_places.place_words
     return engine
+
+
+def _load_finder(engine):
+    """Quién busca los renglones: el de 8 bits o, si no vale, el de RapidOCR."""
+    try:
+        if text_finder.available(engine.cfg.Det):
+            engine.text_det = text_finder.TextFinder(engine.cfg.Det)
+            return
+    except Exception:  # noqa: BLE001 - el original siempre está
+        log.warning("Falló el buscador de renglones a 8 bits", exc_info=True)
+    engine._load_det_model()
 
 
 def _engine():

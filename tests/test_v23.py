@@ -180,8 +180,8 @@ class TestLineReader(unittest.TestCase):
         core, settings = openvino.Core(), ocr_engine._engine().cfg.Rec
         # Si falla, RapidOCR cambió el modelo: repetir tools/ocr_cuantizar.py.
         self.assertIn("quicksnap_origin", line_reader._load(core, settings).get_rt_info())
-        url = line_reader._source(settings)[0]
-        with mock.patch.object(line_reader, "_source", return_value=(url, "otro")), \
+        url = line_reader.source(settings)[0]
+        with mock.patch.object(line_reader, "source", return_value=(url, "otro")), \
                 mock.patch.object(line_reader, "_original", return_value="modelo.onnx"), \
                 mock.patch.object(openvino.Core, "read_model", autospec=True,
                                   side_effect=openvino.Core.read_model) as read:

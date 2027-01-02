@@ -6,9 +6,11 @@ on:
     paths:
       - tools/ocr_bench.py
       - tools/ocr_renglones.py
+      - tools/ocr_pantallas.py
       - core/models/**
       - core/ocr_engine.py
-      - core/line_reader.py
+      - core/line_*.py
+      - core/text_finder.py
       - .github/workflows/ocr-bench.yml
 
 permissions:
@@ -44,3 +46,4 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python tools/ocr_renglones.py 700
+      - run: python tools/ocr_pantallas.py 60
