@@ -84,7 +84,7 @@ class _Network:
         low = F32(-top * 128 / 127)
         x = op.fake_quantize(x, low, F32(top), low, F32(top), 256)
         values, scale = self._bytes(name)
-        table = op.multiply(op.convert(op.constant(values), F32),
+        table = op.multiply(op.convert(op.constant(values, shared_memory=True), F32),
                             op.constant(np.full((values.shape[0], 1), 1 / scale, F32)))
         return op.matmul(x, table, False, True)
 
@@ -117,19 +117,18 @@ class _Network:
         y = self._linear(op.relu(self._linear(x, name + "_W1", name + "_b1")), name + "_W2", name + "_b2")
         return self._normal(op.add(x, y), name + "_ffn")
 
-    def _embed(self, pieces):
-        op = self.op
+    def words(self):
+        """(tabla de palabras a 8 bits, por cuánto se multiplica). Se consulta fuera
+        de las redes: dentro, cada una guardaría su copia, y a 32 bits."""
         values, scale = self._bytes("Wemb")
-        return op.multiply(op.convert(op.gather(op.constant(values), pieces, op.constant(0)), F32),
-                           op.constant(F32(math.sqrt(self.size) / scale)))
+        return values, F32(math.sqrt(self.size) / scale)
 
     def encoder(self):
-        """(fichas, posiciones, huecos) -> clave y valor para cada capa del decodificador."""
+        """(palabras, huecos) -> clave y valor para cada capa del decodificador."""
         import openvino as ov
         op = self.op
-        pieces = op.parameter([-1, -1], np.int32)
-        places, mask = op.parameter([1, -1, self.size], F32), op.parameter([-1, 1, 1, -1], F32)
-        x = op.add(self._embed(pieces), places)
+        words, mask = op.parameter([-1, -1, self.size], F32), op.parameter([-1, 1, 1, -1], F32)
+        x = words
         for layer in range(1, self.encoders + 1):
             name = f"encoder_l{layer}_self"
             views = [self._split(self._linear(x, f"{name}_W{c}", f"{name}_b{c}")) for c in "qkv"]
@@ -137,18 +136,17 @@ class _Network:
             x = self._forward(x, f"encoder_l{layer}_ffn")
         views = [self._split(self._linear(x, f"decoder_l{layer}_context_W{c}", f"decoder_l{layer}_context_b{c}"))
                  for layer in range(1, self.decoders + 1) for c in "kv"]
-        return ov.Model([op.result(view) for view in views], [pieces, places, mask], "encoder")
+        return ov.Model([op.result(view) for view in views], [words, mask], "encoder")
 
     def decoder(self):
-        """Una ficha más: (anterior, 0 al empezar, posición, huecos, memoria, claves y valores)
+        """Una ficha más: (palabra anterior, huecos, memoria, claves y valores)
         -> (ficha siguiente, memoria)."""
         import openvino as ov
         op = self.op
-        piece, started = op.parameter([-1, 1], np.int32), op.parameter([], F32)
-        place, mask = op.parameter([1, 1, self.size], F32), op.parameter([-1, 1, 1, -1], F32)
+        word, mask = op.parameter([-1, 1, self.size], F32), op.parameter([-1, 1, 1, -1], F32)
         memory = [op.parameter([-1, 1, self.size], F32) for _ in range(self.decoders)]
         views = [op.parameter([-1, self.heads, -1, self.size // self.heads], F32) for _ in range(2 * self.decoders)]
-        x, kept = op.add(op.multiply(self._embed(piece), started), place), []
+        x, kept = word, []
         for layer in range(self.decoders):
             name = f"decoder_l{layer + 1}"
             forget = op.sigmoid(self._linear(x, name + "_rnn_Wf", name + "_rnn_bf"))
@@ -164,7 +162,7 @@ class _Network:
         likely = op.add(self._times(x, "Wemb", "none"), op.constant(self.numbers("decoder_ff_logit_out_b")[0]))
         best = op.topk(likely, op.constant(1), -1, "max", "none", "i32").output(1)
         return ov.Model([op.result(best), *map(op.result, kept)],
-                        [piece, started, place, mask, *memory, *views], "decoder")
+                        [word, mask, *memory, *views], "decoder")
 
 
 def _places(count, size):
@@ -180,13 +178,14 @@ class Translator:
         import openvino as ov
         import sentencepiece
         with open(model, "rb") as file:
-            network = _Network(read_weights(memoryview(file.read())))
+            network = _Network(read_weights(memoryview(bytearray(file.read()))))
         core = ov.Core()
         options = {"PERFORMANCE_HINT": "LATENCY", "NUM_STREAMS": "1", "INFERENCE_PRECISION_HINT": "f32",
                    **({"INFERENCE_NUM_THREADS": str(threads)} if threads else {})}
         self._encode, self._decode = (core.compile_model(part, "CPU", options).create_infer_request()
                                       for part in (network.encoder(), network.decoder()))
         self._size, self._layers = network.size, network.decoders
+        self._words, self._scale = network.words()
         self._places = _places(64, self._size)
         self._pieces = sentencepiece.SentencePieceProcessor(model_file=str(vocabulary))
         self._end, self._unknown = self._pieces.piece_to_id("</s>"), self._pieces.unk_id()
@@ -216,23 +215,22 @@ class Translator:
         pieces, mask = np.zeros((count, longest), np.int32), np.full((count, 1, 1, longest), NEVER, F32)
         for i, source in enumerate(sources):
             pieces[i, :len(source)], mask[i, ..., :len(source)] = source, 0
-        self._encode.infer([pieces, self._places[None, :longest], mask])
+        self._encode.infer([self._words[pieces] * self._scale + self._places[:longest], mask])
         decode, layers = self._decode, self._layers
-        decode.set_input_tensor(3, Tensor(mask))
+        decode.set_input_tensor(1, Tensor(mask))
         for i in range(2 * layers):
-            decode.set_input_tensor(4 + layers + i, self._encode.get_output_tensor(i))
-        previous = np.zeros((count, 1), np.int32)
+            decode.set_input_tensor(2 + layers + i, self._encode.get_output_tensor(i))
+        word = np.zeros((count, 1, self._size), F32)        # al empezar no hay anterior
         memory = [np.zeros((count, 1, self._size), F32) for _ in range(layers)]
         found, going = [[] for _ in sources], np.ones(count, bool)
         for step in range(limit):
             stopping.check()
-            decode.set_input_tensor(0, Tensor(previous))
-            decode.set_input_tensor(1, Tensor(np.array(step > 0, F32)))
-            decode.set_input_tensor(2, Tensor(self._places[None, step:step + 1].copy()))
+            word += self._places[step]
+            decode.set_input_tensor(0, Tensor(word))
             for i, state in enumerate(memory):
-                decode.set_input_tensor(4 + i, Tensor(state))
+                decode.set_input_tensor(2 + i, Tensor(state))
             decode.infer()
-            previous = decode.get_output_tensor(0).data.astype(np.int32)
+            previous = decode.get_output_tensor(0).data
             for i in np.flatnonzero(going):
                 if previous[i, 0] == self._end or step >= limits[i]:
                     going[i] = False
@@ -240,5 +238,6 @@ class Translator:
                     found[i].append(int(previous[i, 0]))
             if not going.any():
                 break
+            word = self._words[previous] * self._scale
             memory = [decode.get_output_tensor(1 + i).data.copy() for i in range(layers)]
         return found

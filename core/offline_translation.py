@@ -25,7 +25,7 @@ from core.settings import data_dir
 log = logging.getLogger(__name__)
 CATALOG = Path(__file__).resolve().parent / "models" / "idiomas.json"
 MEMORY = 4000       # frases que se recuerdan: los menús y botones se repiten
-OPEN = 4            # modelos abiertos a la vez (unos 60 MB cada uno)
+OPEN = 3            # modelos abiertos a la vez (unos 100 MB cada uno)
 _PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
 # Viñetas y numeración: el modelo las pierde; se apartan y se reponen.
 _BULLET = re.compile(r"^((?:[•·▪●◦‣*–-]|\d{1,2}[.)])\s+)")

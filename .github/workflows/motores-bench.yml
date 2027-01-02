@@ -58,6 +58,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - run: python -m pip install numpy
       - run: python tools/avanzada_bench.py
 
   traducir:
@@ -89,6 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python -m pip install -q numpy
           mkdir modelo
           # La última versión puede estar aún publicándose: la primera que lo tenga.
           for tag in $(gh release list -R ggml-org/llama.cpp -L 15 --json tagName -q '.[].tagName'); do
