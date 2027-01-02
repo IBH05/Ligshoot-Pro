@@ -23,7 +23,7 @@ LIGHT = Path(__file__).resolve().parent / "models" / "PP-OCRv6_det_small_int8.xm
 STEP = 32       # la red necesita lados múltiplos de 32
 CLOSE = 2560    # lado mayor de la segunda vista: con más apenas se encuentra más
 SMALL = 15      # alto de caja, en la red, por debajo del que se escapan renglones
-BAND, EDGE = 448, 32    # alto máximo de cada franja y lo que ve de sus vecinas
+EDGE = 32       # píxeles que cada franja ve de sus vecinas
 TITLE = 44      # de cerca, los más altos que esto salen en pedazos: vale la primera
 FLAT = 12       # menos diferencia entre píxeles que esto es un fondo liso
 EDGES, UNSEEN = 40, 0.012   # borde marcado, y qué parte de la imagen puede quedar sin mirar
@@ -52,8 +52,8 @@ class TextFinder:
         core = ov.Core()
         self._run = core.compile_model(core.read_model(LIGHT), "CPU", {
             "INFERENCE_PRECISION_HINT": "f32", "PERFORMANCE_HINT": "LATENCY",
-            # Guarda lo justo para alternar las dos vistas sin prepararlas otra vez.
-            "CPU_RUNTIME_CACHE_CAPACITY": "300"}).create_infer_request()
+            # Cada captura mide distinto: guardar las preparaciones solo ocupa.
+            "CPU_RUNTIME_CACHE_CAPACITY": "0"}).create_infer_request()
 
     def __call__(self, image):
         from rapidocr.ch_ppocr_det.main import TextDetector
@@ -97,7 +97,9 @@ class TextFinder:
         if max(height, width) <= self.limit:
             return self._infer(image)
         found = np.zeros((1, 1, height, width), np.float32)
-        count = max(1, math.ceil((height - 2 * EDGE) / (BAND - 2 * EDGE)))
+        # Ninguna franja mayor que la primera vista: es lo que marca la memoria.
+        tallest = self.limit * 736 // max(width, self.limit) // STEP * STEP
+        count = max(1, math.ceil((height - 2 * EDGE) / (tallest - 2 * EDGE)))
         step = math.ceil((height - 2 * EDGE) / count / STEP) * STEP
         for i in range(count):
             stopping.check()

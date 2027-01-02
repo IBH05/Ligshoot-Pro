@@ -120,7 +120,7 @@ class FinderTest(unittest.TestCase):
         self.assertEqual(ocr_engine._rapid_lines(np.full((2160, 3840, 3), 250, np.uint8)), [])
 
     def test_thin_images_do_not_fail(self):
-        for shape in ((9, 400, 3), (400, 9, 3), (1, 1, 3), (20, 3000, 3)):
+        for shape in ((9, 400, 3), (400, 9, 3), (1, 1, 3), (20, 3000, 3), (50, 3000, 3), (3000, 50, 3)):
             self.assertEqual(ocr_engine._rapid_lines(np.full(shape, 250, np.uint8), []), [])
 
 
