@@ -88,7 +88,8 @@ def _restore_damaged(original, translated):
 
 def _around_literals(text, target, offline):
     """Traduce lo que rodea a correos y enlaces, sin que el traductor los vea."""
-    pieces = [translator.translate(p.strip(), target, offline).strip()
+    source, = offline_translation.languages_of([text], target)
+    pieces = [translator.translate(p.strip(), target, offline, source).strip()
               if any(c.isalpha() for c in p) else p.strip()
               for p in _LITERAL.split(text)]
     literals = _LITERAL.findall(text) + [""]
@@ -112,31 +113,28 @@ def translate_texts(texts, target, offline, notices, advance=None):
     """Traduce juntos solo los textos que parecen del mismo idioma.
 
     El servicio detecta un idioma por petición: con ruso e inglés mezclados
-    dejaba uno sin traducir. Lo que está en otro alfabeto y no se puede
-    traducir (sin internet) se deja como está y se dice en `notices`.
+    dejaba uno sin traducir. Lo que no se puede traducir sin internet se deja
+    como está y se dice en `notices`.
     """
     groups = {}
-    in_parts = offline and advance
-    for i, text in enumerate(texts):
-        key = (translator.foreign(text), offline_translation.language_of(text))
-        groups.setdefault(key, []).append(i)
+    for i, code in enumerate(offline_translation.languages_of(texts, target)):
+        groups.setdefault(code, []).append(i)
     results = list(texts)
     done, skipped, problem = 0, 0, None
-    batches = [(foreign, part) for (foreign, _), indexes in groups.items()
+    in_parts = offline and advance
+    batches = [(code, part) for code, indexes in groups.items()
                for part in (_parts(texts, indexes) if in_parts else [indexes])]
-    for foreign, indexes in batches:
+    for code, indexes in batches:
         stopping.check()
         batch = [texts[i] for i in indexes]
         try:
-            found = translator.translate("\n".join(batch), target, offline).split("\n")
+            found = translator.translate("\n".join(batch), target, offline, code).split("\n")
             if len(found) != len(batch):    # el servicio unió o partió líneas
-                found = [translator.translate(t, target, offline) for t in batch]
-        except RuntimeError as exc:
-            if not foreign:
-                raise
+                found = [translator.translate(t, target, offline, code) for t in batch]
+        except offline_translation.Missing as exc:
             skipped, problem = skipped + len(batch), exc
             continue
-        done += 1
+        done += found != batch
         for i, result in zip(indexes, found):
             results[i] = result
             if advance:

@@ -19,7 +19,7 @@ if __name__ == "__main__":
         str(HERE / "motor.py"), "--name", "motor", "--console", "--noconfirm",
         "--clean", "--paths", str(ROOT),
         "--collect-all", "winrt", "--collect-all", "rapidocr",
-        "--collect-all", "ctranslate2", "--collect-all", "openvino",
+        "--collect-all", "openvino",
         "--add-data", f"{ROOT / 'core' / 'models'}{os.pathsep}core/models",
         "--distpath", str(HERE / "dist"), "--workpath", str(HERE / "build"),
         "--specpath", str(HERE / "build"),

@@ -29,7 +29,7 @@ from collections import OrderedDict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from core import stopping, vocabulary
+from core import language, stopping, vocabulary
 from core.settings import data_dir
 
 log = logging.getLogger(__name__)
@@ -66,33 +66,6 @@ LANGUAGES = {"es": "Spanish", "en": "English", "fr": "French", "de": "German",
 # La petición que recomienda la ficha del modelo.
 PROMPT = ("Translate the following text into {language}. Note that you should only output "
           "the translated result without any additional explanation:\n\n{text}")
-# Botones y menús sueltos: sin contexto se traducen mal, y así son instantáneos.
-LABELS = {"es": {
-    "home": "Inicio", "file": "Archivo", "edit": "Editar", "view": "Ver", "save": "Guardar",
-    "save as": "Guardar como", "open": "Abrir", "close": "Cerrar", "share": "Compartir",
-    "settings": "Configuración", "preferences": "Preferencias", "learn more": "Más información",
-    "out of stock": "Agotado", "sign in": "Iniciar sesión", "log in": "Iniciar sesión",
-    "sign up": "Registrarse", "sign out": "Cerrar sesión", "log out": "Cerrar sesión",
-    "search": "Buscar", "cancel": "Cancelar", "delete": "Eliminar", "back": "Atrás",
-    "next": "Siguiente", "previous": "Anterior", "done": "Listo", "submit": "Enviar",
-    "send": "Enviar", "reply": "Responder", "download": "Descargar", "upload": "Subir",
-    "copy": "Copiar", "paste": "Pegar", "cut": "Cortar", "undo": "Deshacer", "redo": "Rehacer",
-    "help": "Ayuda", "tools": "Herramientas", "window": "Ventana", "print": "Imprimir",
-    "add to cart": "Añadir al carrito", "checkout": "Finalizar compra", "cart": "Carrito",
-    "pricing": "Precios", "dashboard": "Panel", "billing": "Facturación", "follow": "Seguir",
-    "like": "Me gusta", "comments": "Comentarios", "notifications": "Notificaciones",
-    "subscribe": "Suscribirse", "loading...": "Cargando...", "ok": "Aceptar",
-}}
-_STOPWORDS = {
-    "es": "el los las una del y en con por para está más pero como este esta es lo al se su que no sin sobre",
-    "en": "the and of to in is for on with that this you your are it not be from was have has can will",
-    "fr": "le les des une du et est dans pour pas vous nous sur avec ce cette au aux qui ne je il elle",
-    "pt": "o os as um uma do da dos das e em não para com por mais você seu sua está ao foi são",
-    "it": "il lo gli di del della e è in per non con che una sono nel alla questo questa più si ha",
-    "de": "der die das und ist nicht ein eine den dem mit für auf sie wir ich zu von im sich",
-    "ca": "el els les una del i en amb per més però com aquest aquesta és al no què són",
-}
-_STOPWORDS = {language: frozenset(words.split()) for language, words in _STOPWORDS.items()}
 _SENTENCE = re.compile(r"(?<=[.!?…。！？])\s*(?=\S)")
 _cache = OrderedDict()      # (idioma, texto) -> traducción
 _lock = threading.Lock()
@@ -498,13 +471,7 @@ def status():
 
 def language_of(text):
     """El idioma si está claro ("es", "en", "fr"…); si no, ""."""
-    if re.search("[ñ¿¡]", text.lower()):
-        return "es"
-    words = re.findall(r"[^\W\d_]+", text.lower())
-    scores = sorted(((sum(w in known for w in words), language)
-                     for language, known in _STOPWORDS.items()), reverse=True)
-    (best, language), (second, _) = scores[:2]
-    return language if best >= 2 and best > second else ""
+    return language.guess([text], ())[0]
 
 
 def prompt(text, target):
@@ -589,7 +556,7 @@ def _known(texts, target):
     for text in dict.fromkeys(texts):
         if language_of(text) == target:
             found[text] = text
-        elif label := LABELS.get(target, {}).get(text.strip().lower()):
+        elif label := vocabulary.label(text, target):
             found[text] = label.upper() if text.isupper() and len(text) > 2 else label
         elif (target, text) in _cache:
             _cache.move_to_end((target, text))

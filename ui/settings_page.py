@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import APP_NAME, APP_VERSION, TRANSLATION_LANGUAGES
-from core import hotkeys, ocr_engine, offline_translation
+from core import hotkeys, language, ocr_engine, offline_translation
 from core.settings import data_dir
 from ui import tasks
 from ui.hotkey_button import HotkeyButton
@@ -95,21 +95,23 @@ class SettingsPage(QWidget):
         self.language = self._combo(
             "translate_to", list(TRANSLATION_LANGUAGES.items()))
         form.addRow("Traducir a", self.language)
-        self.model_buttons = {}
-        for target in offline_translation.MODELS:
-            button = QPushButton()
-            button.setMinimumWidth(320)
-            button.clicked.connect(
-                lambda _=False, t=target: self._download_model(t))
-            self.model_buttons[target] = button
-            self._show_model_state(target)
-            form.addRow("Traducción sin internet" if target == "es" else "", button)
+        self.pack = QComboBox()
+        self.pack.setMinimumWidth(320)
+        for code in offline_translation.packs():
+            self.pack.addItem("", code)
+        self.pack_button = QPushButton()
+        self.pack_button.clicked.connect(lambda _=False: self._download_pack())
+        self.pack.currentIndexChanged.connect(lambda _: self._show_pack())
+        self._show_pack()
+        self.pack.setToolTip("Del inglés y al inglés, y entre los idiomas descargados")
+        form.addRow("Traducción sin internet", self.pack)
+        form.addRow("", self.pack_button)
         form.addRow("", self._check(
-            "translate_offline", "Traducir siempre en este equipo (inglés ⇄ español)"))
+            "translate_offline", "Traducir siempre en este equipo, sin enviar el texto"))
         form.addRow("", self._check(
             "ocr_prefetch",
             "Leer el texto al marcar la región, para seleccionarlo sin pulsar nada"))
-        credit = QLabel("Modelos OPUS-MT de Helsinki-NLP (CC-BY-4.0)")
+        credit = QLabel("Modelos de Firefox Translations, de Mozilla (MPL 2.0)")
         credit.setObjectName("muted")
         form.addRow("", credit)
 
@@ -152,17 +154,21 @@ class SettingsPage(QWidget):
         self.island.blockSignals(False)
         super().showEvent(event)
 
-    def _show_model_state(self, target):
-        button = self.model_buttons[target]
-        ready = offline_translation.installed(target)
-        name = offline_translation.NAMES[target]
-        button.setEnabled(not ready and offline_translation.supported())
-        button.setText(
-            f"Modelo {name} instalado" if ready else
-            f"Descargar {name} ({offline_translation.MODEL_MB} MB)")
+    def _show_pack(self):
+        for i in range(self.pack.count()):
+            code = self.pack.itemData(i)
+            name = language.NAMES[code].capitalize()
+            ready = offline_translation.downloaded(code)
+            self.pack.setItemText(i, f"{name} (descargado)" if ready else name)
+        code = self.pack.currentData()
+        ready = offline_translation.downloaded(code)
+        self.pack_button.setEnabled(not ready and offline_translation.supported())
+        self.pack_button.setText(
+            "Descargado" if ready else f"Descargar ({offline_translation.size(code)} MB)")
 
-    def _download_model(self, target):
-        button = self.model_buttons[target]
+    def _download_pack(self):
+        code, button = self.pack.currentData(), self.pack_button
+        self.pack.setEnabled(False)
         button.setEnabled(False)
         button.setText("Descargando…")
         percent = [0]
@@ -174,12 +180,13 @@ class SettingsPage(QWidget):
         def done(_result, error):
             timer.stop()
             timer.deleteLater()
-            self._show_model_state(target)
+            self.pack.setEnabled(True)
+            self._show_pack()
             if error:
                 button.setText(f"{error} Reintentar")
 
         tasks.run(self, lambda: offline_translation.download(
-            target, lambda value: percent.__setitem__(0, value)), done)
+            code, lambda value: percent.__setitem__(0, value)), done)
 
     def _set_hotkey(self, key, value):
         combo = hotkeys.parse(value)

@@ -258,9 +258,9 @@ class MotorTest(unittest.TestCase):
         notices = []
         with mock.patch.object(advanced, "estimate", return_value=seconds), \
                 mock.patch.object(advanced, "translate", side_effect=lambda t, *_, **__: ["A"] * len(t)), \
-                mock.patch.object(motor.offline_translation, "installed", return_value=quick), \
+                mock.patch.object(motor.offline_translation, "downloaded", lambda code: quick and code == "es"), \
                 mock.patch.object(image_translation.translator, "translate", side_effect=usual or (
-                    lambda text, _target, offline: "\n".join(
+                    lambda text, _target, offline, _source=None: "\n".join(
                         "local" if offline else "en línea" for _ in text.split("\n")))):
             motor._translate(blocks, "es", offline, {}, notices, "auto")
         return {b.translation for b in blocks}, notices
@@ -269,7 +269,7 @@ class MotorTest(unittest.TestCase):
         english, french = ["The order is on the way"] * 3, ["Vous n'avez pas les droits pour ce dossier"]
         self.assertEqual(self.auto(5, english), ({"A"}, []))
         self.assertEqual(self.auto(40, english), ({"local"}, ["Mucho texto: se usó la rápida"]))
-        # La rápida no sabe francés, y con ruso inventaría.
+        # Ni el francés ni el ruso están descargados.
         self.assertEqual(self.auto(40, french)[0], {"en línea"})
         self.assertEqual(self.auto(40, ["Не удалось подключиться"])[0], {"en línea"})
         self.assertEqual(self.auto(40, english, quick=False)[0], {"en línea"})
@@ -285,7 +285,7 @@ class MotorTest(unittest.TestCase):
         found = {"segments": [line for b in blocks for line in b.lines], "words": []}
         sent, notices, places = [], [], []
 
-        def usual(text, _target, offline):
+        def usual(text, _target, offline, _source=None):
             places.append(offline)
             return "\n".join("RÁPIDA " + t for t in text.split("\n"))
 
@@ -294,7 +294,7 @@ class MotorTest(unittest.TestCase):
         progress.EVERY = 0
         with mock.patch.object(advanced, "estimate", return_value=seconds), \
                 mock.patch.object(advanced, "translate", side_effect=answer), \
-                mock.patch.object(motor.offline_translation, "installed", return_value=True), \
+                mock.patch.object(motor.offline_translation, "downloaded", lambda code: code == "es"), \
                 mock.patch.object(image_translation.translator, "translate", side_effect=usual):
             changed = motor._translate(blocks, "es", False, {}, notices, mode, progress)
         return sent, [b.translation for b in changed], notices, places
@@ -336,7 +336,7 @@ class MotorTest(unittest.TestCase):
 
     def test_there_is_no_first_step_when_it_is_not_worth_it(self):
         self.assertFalse(any(m["usable"] for m in self.two_steps(1, self.better)[0]))
-        # La rápida no sabe francés.
+        # El francés no está descargado.
         french = ("Vous n'avez pas les droits pour ce dossier",) * 2
         self.assertFalse(any(m["usable"] for m in self.two_steps(20, self.better, texts=french)[0]))
 

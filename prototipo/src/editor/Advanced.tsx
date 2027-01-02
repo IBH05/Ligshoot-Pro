@@ -64,8 +64,8 @@ export function Advanced({ models, ask }: { models: Models; ask: (request: Recor
       )}
       {advanced.installed && mode !== "off" && (
         <small>
-          {models.installed.es || models.installed.en
-            ? "Entre inglés y español enseña al momento la traducción rápida y la va mejorando párrafo a párrafo."
+          {models.languages.some((each) => each.installed)
+            ? "Con los idiomas descargados abajo enseña al momento la traducción rápida y la va mejorando párrafo a párrafo."
             : "Descarga también la rápida: la verás al momento mientras la avanzada la va mejorando."}
           {mode === "auto" && " Con otros idiomas, o sin la rápida, si va a tardar más de unos 12 s usa la de Google en línea, salvo que elijas traducir siempre sin internet."}
         </small>

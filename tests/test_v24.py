@@ -1,6 +1,5 @@
 """Pruebas de regresión de la 2.4: casos límite encontrados en la revisión."""
 
-import io
 import os
 import sys
 import tempfile
@@ -17,7 +16,7 @@ from PyQt6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from test_v22 import OverlayCase, app, white  # noqa: E402  (prepara sys.path)
 
 from core import (  # noqa: E402
-    image_translation, island, library, ocr_engine, offline_translation,
+    image_translation, island, library, ocr_engine,
     privacy, translator,
 )
 from core.settings import Settings  # noqa: E402
@@ -155,34 +154,6 @@ class TestLibrarySearch(unittest.TestCase):
 
 
 class TestLocalModel(unittest.TestCase):
-    def test_lines_and_sentences_keep_their_place(self):
-        class Pieces:
-            def encode(self, text, out_type=str):
-                return [text]
-
-            def decode(self, tokens):
-                return tokens[0].upper()
-
-        class Model:
-            def translate_batch(self, batch, **_options):
-                return [mock.Mock(result=lambda each=tokens: mock.Mock(hypotheses=[each[:-1]]))
-                        for tokens in batch]
-
-        with mock.patch.object(offline_translation, "_load",
-                               lambda t: (Model(), Pieces(), Pieces())):
-            self.assertEqual(offline_translation.translate("one. Two.\n\nthree"),
-                             "ONE. TWO.\n\nTHREE")
-
-    def test_leaves_alone_what_is_already_translated(self):
-        spanish = ["Configuración de la cuenta", "Guardar cambios",
-                   "¿Seguro que deseas eliminar 24 archivos?",
-                   "C:\\Users\\demo", "12:45"]
-        self.assertEqual(offline_translation._pending(spanish, "es"), [False] * 5)
-        english = ["Account settings", "Save changes",
-                   "Are you sure you want to delete the files?", "C:\\Users"]
-        self.assertEqual(offline_translation._pending(english, "es"),
-                         [True, True, True, False])
-
     def test_same_image_is_read_once(self):
         calls = []
         with mock.patch.object(ocr_engine, "_rapid_lines",
@@ -191,16 +162,6 @@ class TestLocalModel(unittest.TestCase):
             ocr_engine.recognize(image)
             ocr_engine.recognize(image.copy())
         self.assertEqual(len(calls), 1)
-
-    def test_damaged_download_is_rejected(self):
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.dict(os.environ, {"QUICKSNAP_DATA_DIR": folder}), \
-                mock.patch("urllib.request.urlopen",
-                           lambda *a, **k: io.BytesIO(b"otra cosa")):
-            with self.assertRaises(RuntimeError):
-                offline_translation.download("es")
-            self.assertFalse(offline_translation.installed("es"))
-            self.assertFalse(list(Path(folder).rglob("*.bin")))
 
 
 SENTENCE = ("Hola mundo cruel", (20, 20, 150, 20))

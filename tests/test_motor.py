@@ -171,10 +171,6 @@ class MotorTest(unittest.TestCase):
         self.ocr = patch.start()
         self.addCleanup(patch.stop)
 
-    def test_translator_does_not_reserve_intel_memory(self):
-        self.assertIsNotNone(motor.offline_translation)
-        self.assertEqual(motor.os.environ.get("CT2_USE_MKL"), "0")
-
     def test_offline_never_uses_the_cloud(self):
         image = picture()
         head = {"cmd": "ocr", "width": 200, "height": 60, "offline": True,
@@ -254,10 +250,11 @@ class MotorTest(unittest.TestCase):
                     break
                 time.sleep(0.01)
         self.assertEqual(state["error"], "sin conexión")
-        self.assertEqual(set(state["installed"]), {"es", "en"})
+        self.assertEqual(state["languages"][0]["name"], "español")
+        self.assertLess(state["languages"][0]["size"], 60)
 
     def test_only_known_models_are_downloaded(self):
-        (response, _), = ask([({"cmd": "download", "target": "fr"}, b"")])
+        (response, _), = ask([({"cmd": "download", "target": "en"}, b"")])
         self.assertFalse(response["ok"])
 
     def test_an_error_does_not_stop_the_service(self):

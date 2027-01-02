@@ -148,7 +148,7 @@ class TestOfflineFallback(unittest.TestCase):
                 mock.patch.object(translator.time, "sleep"), \
                 mock.patch.object(offline_translation, "installed", lambda t: t == "es"), \
                 mock.patch.object(offline_translation, "translate",
-                                  lambda text, target: "local"), \
+                                  lambda text, target, source=None: "local"), \
                 self.assertLogs("core.translator", "WARNING"):
             self.assertEqual(translator.translate("hi", "es"), "local")
             with self.assertRaises(RuntimeError):

@@ -13,4 +13,6 @@ La primera con instalador y actualizaciones.
 - La traducción va apareciendo por partes y se puede cancelar.
 - Elige a qué idioma traducir sin salir de la captura.
 - Zoom con la rueda mientras capturas.
-- Lee y traduce más rápido en tu equipo.
+- Lee y traduce más rápido en tu equipo, y ya no se deja la letra pequeña en pantallas grandes.
+- La traducción rápida sin internet habla 22 idiomas y cada uno se descarga en unos 50 MB. Sustituye
+  a la de antes: vuelve a descargar tu idioma en **Traductor…**.

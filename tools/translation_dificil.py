@@ -1,6 +1,6 @@
 """Banco difícil de traducción: frases hechas, contexto, técnica y más idiomas.
 
-    python tools/translation_dificil.py actual                # OPUS-MT, sin internet
+    python tools/translation_dificil.py actual                # la rápida, sin internet
     python tools/translation_dificil.py online                # el servicio gratuito
     python tools/translation_dificil.py llama SERVIDOR MODELO # llama-server y un .gguf
 
@@ -68,6 +68,7 @@ RESERVE = [
     ("en", "es", "Merge conflict: resolve it and commit again.", "Conflicto de fusión: resuélvelo y vuelve a hacer commit."),
     ("en", "es", "Swipe left to archive the chat.", "Desliza a la izquierda para archivar el chat."),
 ]
+OTHERS = ("fr", "de", "pt", "it", "ru", "ja", "zh")
 # Lo que aparece en el texto se le da al modelo como traducción de referencia.
 TERMS = {"build is": "compilación", "next build": "próxima compilación",
          "pushed to": "subió cambios a", "push your changes": "sube tus cambios",
@@ -145,17 +146,16 @@ def engine(kind, arguments):
         return Llama(*arguments)
     from core import offline_translation, translator
     if kind == "actual":
-        for target in ("es", "en"):
-            if not offline_translation.installed(target):
-                offline_translation.download(target)
+        for code in ("es", *OTHERS):
+            if not offline_translation.downloaded(code):
+                offline_translation.download(code)
 
     class Ours:
         @staticmethod
         def translate(text, source, target):
             if kind == "online":
                 return translator._online(text, target)
-            # Solo sabe inglés y español.
-            return offline_translation.translate(text, target) if {source, target} == {"en", "es"} else ""
+            return offline_translation.translate(text, target) if source in ("en", "es", *OTHERS) else ""
     return Ours()
 
 

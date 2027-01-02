@@ -260,8 +260,8 @@ try {
   // --- traductor sin internet --------------------------------------------
   const panel = main.locator(".offline");
   await main.getByRole("button", { name: "Traductor…" }).click();
-  await panel.locator("div").first().waitFor({ timeout: 30000 });
-  const spanish = panel.locator("div").filter({ hasText: "Inglés → español" });
+  await panel.locator(".quick div").first().waitFor({ timeout: 30000 });
+  const spanish = panel.locator(".quick div").filter({ hasText: "Rápida: español" });
   if (await spanish.getByRole("button").count()) {
     const begun = Date.now();
     await spanish.getByRole("button").click();
@@ -332,8 +332,7 @@ try {
       } }));
       return { seen: seen.map((m) => `${m.done} de ${m.total}`), lines: answer.lines.length };
     });
-    // Cancelar al llegar los primeros: el motor no se cierra y atiende lo siguiente.
-    // Con párrafos largos: si son cortos, acaba antes de que llegue el aviso.
+    // Cancelar a medias: el motor no se cierra y atiende lo siguiente.
     const cut = await main.evaluate(async () => {
       const tauri = window.__TAURI_INTERNALS__;
       const [width, height] = [1700, 2000];
@@ -357,11 +356,11 @@ try {
       const id = crypto.randomUUID();
       const begun = Date.now();
       let asked = 0;
-      const channel = tauri.transformCallback(() => {
-        if (asked) return;
+      const channel = tauri.transformCallback(() => undefined);
+      setTimeout(() => {
         asked = Date.now();
         void tauri.invoke("text_cancel", { id });
-      });
+      }, 300);
       const error = await tauri.invoke("text_engine", both, { headers: {
         request: JSON.stringify({ cmd: "translate", target: "es", offline: true, id, width, height }),
         progress: `__CHANNEL__:${channel}`,
@@ -373,7 +372,7 @@ try {
       return { error, first: asked - begun, ms: ended - asked, next, after: Date.now() - ended };
     });
     check(cut.error === "Cancelado" && cut.next === "responde",
-      `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms (el primer avance, a los ${cut.first}); después ${cut.next} en ${cut.after} ms`);
+      `cancelar corta la traducción: ${cut.error} a los ${cut.ms} ms (pedido a los ${cut.first}); después ${cut.next} en ${cut.after} ms`);
     check(parseInt(parts.seen[0]) < 24 && parts.lines >= 20, `traduce por partes: ${parts.seen.join(", ")}`);
   } else {
     console.log(`dato  no se descargó el modelo: ${await panel.innerText()}`);

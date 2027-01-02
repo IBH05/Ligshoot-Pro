@@ -1,7 +1,7 @@
 """Botones, menús y avisos traducidos por personas: mide la traducción rápida.
 
     python tools/interfaz_bench.py            # inglés → español
-    python tools/interfaz_bench.py fr         # francés → español, y así con los demás
+    python tools/interfaz_bench.py fr         # francés → español (pasa por el inglés)
 
 Los textos salen de JupyterLab, Django y Wagtail (licencia BSD), que se bajan de
 PyPI. La mitad «ajuste» sirve para hacer arreglos; «reserva», para comprobarlos.
@@ -74,11 +74,12 @@ def main():
     pairs = sorted({(key if source == "en" else value[source], value["es"])
                     for key, value in found.items() if "es" in value and (source == "en" or source in value)})
     random.Random(1).shuffle(pairs)
-    if not offline.installed("es"):
-        offline.download("es")
-    offline.translate("Ready", "es")
+    for code in {"es", source} - {"en"}:
+        if not offline.downloaded(code):
+            offline.download(code)
+    offline.translate("Ready to start", "es", "en")
     start = time.perf_counter()
-    made = offline.translate("\n".join(a for a, _ in pairs), "es").split("\n")
+    made = offline.translate("\n".join(a for a, _ in pairs), "es", source).split("\n")
     report(f"{source} → es", [(a, b, c) for (a, b), c in zip(pairs, made)], time.perf_counter() - start)
     print(f"   memoria máxima {peak_memory()} MB")
     for (a, b), c in list(zip(pairs, made))[:120:2]:

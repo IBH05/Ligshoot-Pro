@@ -44,7 +44,7 @@ def picture(width, height):
 
 def main():
     motor = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=None if os.environ.get("CT2_VERBOSE") else subprocess.DEVNULL)
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     print(f"dato  procesador: {os.environ.get('PROCESSOR_IDENTIFIER', '?')}", flush=True)
 
     def ask(request, payload=b""):

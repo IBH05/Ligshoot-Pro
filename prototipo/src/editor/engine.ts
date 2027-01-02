@@ -12,9 +12,8 @@ export interface Reply {
 
 export interface Models {
   supported: boolean;
-  installed: Record<string, boolean>;
-  /** MB de cada sentido. */
-  size: number;
+  /** Los idiomas de la rápida, con los MB de cada descarga. */
+  languages: { code: string; name: string; size: number; installed: boolean }[];
   /** Lo que se está descargando, o `null`. */
   target: string | null;
   percent: number;

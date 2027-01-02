@@ -56,8 +56,7 @@ if __name__ == "__main__":
     PyInstaller.__main__.run([
         str(ROOT / "main.py"), "--name", "QuickSnap", "--noconsole", "--noconfirm",
         "--clean", "--icon", str(write_icon()), "--collect-all", "winrt",
-        "--collect-all", "rapidocr", "--collect-all", "ctranslate2",
-        "--collect-all", "openvino",
+        "--collect-all", "rapidocr", "--collect-all", "openvino",
         "--add-data", f"{ROOT / 'core' / 'models'}{os.pathsep}core/models",
         "--distpath", str(ROOT / "dist"), "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),

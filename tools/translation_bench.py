@@ -90,9 +90,8 @@ def measure(name, translate):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    for target in ("es", "en"):
-        if not offline.installed(target):
-            offline.download(target)
+    if not offline.downloaded("es"):
+        offline.download("es")
     measure("actual", offline.translate)
 
 

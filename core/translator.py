@@ -1,4 +1,4 @@
-"""Traducción: Google en línea y, si falla, el modelo local (inglés ⇄ español)."""
+"""Traducción: Google en línea y, si falla, la de este equipo."""
 
 import json
 import logging
@@ -60,32 +60,15 @@ def _online(text, target):
             time.sleep(delay)
 
 
-def foreign(text):
-    """¿Está sobre todo en un alfabeto que no es el latino?"""
-    letters = [c for c in text if c.isalpha()]
-    return sum(c >= "\u0370" for c in letters) * 2 > len(letters)
+def translate(text, target="es", offline=False, source=None):
+    """Traduce conservando los saltos de línea. Lanza RuntimeError legible.
 
-
-def _local(text, target):
-    """El modelo local solo sabe inglés y español: con ruso inventaría."""
-    if foreign(text):
-        raise RuntimeError(
-            "Sin internet solo se traduce entre inglés y español; "
-            "para este idioma hace falta conexión.")
-    return offline_translation.translate(text, target)
-
-
-def translate(text, target="es", offline=False):
-    """Traduce conservando los saltos de línea. Lanza RuntimeError legible."""
+    `source`: el idioma del texto, si se sabe; en línea lo averigua el servicio.
+    """
     if not text.strip():
         return ""
-    local = offline_translation.installed(target)
     if offline:
-        if not local:
-            raise RuntimeError(
-                "Sin internet solo se traduce entre inglés y español: "
-                "descarga el modelo en Ajustes.")
-        return _local(text, target)
+        return offline_translation.translate(text, target, source)
 
     parts = []
     try:
@@ -102,9 +85,9 @@ def translate(text, target="es", offline=False):
             parts.append(result + ("\n" if chunk.endswith("\n") else ""))
     except (OSError, ValueError, TypeError, IndexError) as exc:
         log.warning("Falló la traducción en línea: %s", exc)
-        if local:
-            return _local(text, target)
+        if offline_translation.installed(target):
+            return offline_translation.translate(text, target, source)
         raise RuntimeError(
             "No se pudo traducir en línea. Revisa la conexión o descarga el "
-            "modelo sin internet en Ajustes.") from exc
+            "idioma en Ajustes para traducir sin internet.") from exc
     return "".join(parts)

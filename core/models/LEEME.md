@@ -8,3 +8,10 @@ Baidu y los autores de PaddleOCR), tal como los distribuye
 **Modificados** con `tools/ocr_cuantizar.py`: pasados a 8 bits y al formato de OpenVINO. Además,
 el buscador recibe la imagen sin preparar y el lector ya elige la letra de cada paso. Si RapidOCR
 cambia los originales, la app deja de usar estos y hay que volver a generarlos.
+
+`idiomas_latinos.npz` reconoce en qué idioma está un texto. Es propio: lo genera
+`tools/idiomas_detector.py` a partir de las traducciones de una veintena de paquetes de Python
+con licencias BSD, MIT y Apache 2.0 (la lista está en el programa). Solo guarda pesos, no textos.
+
+`idiomas.json` no es un modelo: dice de dónde se descargan los de la traducción rápida, que son
+de Mozilla (MPL 2.0), y qué huella tienen. Lo genera `tools/idiomas_catalogo.py`.

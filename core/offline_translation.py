@@ -1,277 +1,303 @@
-"""Traducción local inglés ⇄ español con OPUS-MT tc-big (CTranslate2).
+"""Traducción rápida en este equipo, con los modelos de Firefox Translations.
 
-Modelos de Helsinki-NLP (licencia CC-BY-4.0), convertidos a CTranslate2 int8.
-Se descargan de una versión fija y se comprueba la huella de cada archivo.
+Son de Mozilla (licencia MPL 2.0) y los hace funcionar `core/marian.py`. Cada
+idioma se descarga aparte (unos 25 MB por sentido) y todos pasan por el inglés:
+del francés al español se traduce dos veces. `core/models/idiomas.json` dice de
+dónde sale cada archivo y qué huella tiene (tools/idiomas_catalogo.py).
 """
 
 import hashlib
 import importlib.util
 import json
 import logging
-import os
 import re
 import shutil
 import threading
 import urllib.request
-from collections import OrderedDict, deque
+import zlib
+from collections import OrderedDict
+from functools import lru_cache
+from pathlib import Path
 
-from core import stopping, vocabulary
+from core import language, vocabulary
 from core.settings import data_dir
 
 log = logging.getLogger(__name__)
-_URL = "https://huggingface.co/CristianRojaas/{repo}/resolve/{revision}/{name}"
-# idioma de destino -> (origen, repositorio, revisión, {archivo: sha256})
-MODELS = {
-    "es": ("en", "opus-mt-tc-big-en-es-ct2-int8",
-           "e0286eb9e04e953265a7c1f45562f7ee8d77a18c", {
-               "model.bin": "bd11ca371fb16da7e9a79602d472c16e339af94d8f71a9927a118a781726a11e",
-               "config.json": "6bbca4937a83db5052caba2af3fe3ffbed7304c9e23c6b2bbf2dc360e937930f",
-               "shared_vocabulary.json": "c7a6f1e3f43c2bff87035785f00792c3daeb079272263e4f5715b720c3269065",
-               "source.spm": "b1763341d3a71262ed5aacc3f8287d3c3c2f2ae82295e11d03aea80879c98009",
-               "target.spm": "c70086dcac73d9c759cca0b5f195a073033906dcd29433d6c5fe74e66b2cc8da"}),
-    "en": ("es", "opus-mt-tc-big-es-en-ct2-int8",
-           "ef46e61af1021c16b0d6808935b8fe76ef477a03", {
-               "model.bin": "9e0c91c22413fa6189e0bbb2a19736e5f5d5d39c7d52268d588fb09a23aae66c",
-               "config.json": "6bbca4937a83db5052caba2af3fe3ffbed7304c9e23c6b2bbf2dc360e937930f",
-               "shared_vocabulary.json": "9079b872ce91bd50f78b7eca04e6fe72ff295a7ef2c726d177b43b23aeb6d126",
-               "source.spm": "0a23783d3c79054e9033fa55aaaeeeb6513cf712063ea87b4eeff5014ee49134",
-               "target.spm": "e8ba58a95c4029a5c5a16c43f6784ee30fe197a1766bf2dbacc9f9b255f9361e"}),
-}
-MODEL_MB = 235      # cada sentido
-# En CPU Intel, CTranslate2 usa MKL y ocupa casi 1 GB más (2,3 frente a 1,4 GB
-# de máximo en las mediciones) sin traducir más rápido; en AMD ya no lo usa.
-# Se lee al cargar la librería, así que va antes de importarla.
-os.environ.setdefault("CT2_USE_MKL", "0")
-NAMES = {"es": "inglés → español", "en": "español → inglés"}
-# Los modelos traducen frase a frase: varias juntas pueden perder alguna.
-_SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÁÉÍÓÚÑ¿¡\"'])")
-# Para no "traducir" lo que ya está en el idioma de destino.
-_WORDS = {
-    "es": frozenset("el la los las un una de del que y en para por con se su tu es "
-                    "está al lo más sin sobre como este esta".split()),
-    "en": frozenset("the a an of to and in for is are with your you this that on "
-                    "be it not from was were will can".split()),
-}
+CATALOG = Path(__file__).resolve().parent / "models" / "idiomas.json"
+MEMORY = 4000       # frases que se recuerdan: los menús y botones se repiten
+OPEN = 4            # modelos abiertos a la vez (unos 60 MB cada uno)
 _PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\|https?://|www\.|/\w)")
-# Al vocabulario de en→es le faltan «Ú», «Í» y «Ó»: «Última» salía «ltima».
-_STUBS = r"(ltim[oa]s?|nic[oa]s?|til(?:es)?|ndices?|tems?|ptim[oa]s?|rgan[oa]s?)\b"
-_LOST_CAPITAL = re.compile(r"(^|[.!?¿¡:«\"(]\s*)" + _STUBS)
-_STUB = re.compile(_STUBS)
-_CAPITALS = {"l": "Ú", "n": "Ú", "t": "Ú", "p": "Ó", "r": "Ó"}
 # Viñetas y numeración: el modelo las pierde; se apartan y se reponen.
 _BULLET = re.compile(r"^((?:[•·▪●◦‣*–-]|\d{1,2}[.)])\s+)")
-# Textos sueltos de interfaz que sin contexto salen mal (línea entera).
-_GLOSSARY = {
-    "es": {"learn more": "Más información", "out of stock": "Agotado"},
-    "en": {"configuración": "Settings", "ajustes": "Settings"},
-}
-# Varias frases a la vez con pocos hilos cada una: una pantalla llena tarda casi
-# la mitad que de una en una con todos, y ocupa lo mismo. Con un solo hilo por
-# frase, las sueltas irían más lentas (tools/translation_ajustes.py).
-_LOGICAL = os.cpu_count() or 4
-WORKERS = max(1, min(4, _LOGICAL * 3 // 4))
-THREADS = max(min(2, _LOGICAL), _LOGICAL // 8)
-BEAMS = 2           # con 4 tarda un 40 % más y no acierta más
-BATCH = 8           # frases por trabajador
-MEMORY = 4000       # frases que se recuerdan: los menús y botones se repiten
-_memory = OrderedDict()     # (destino, frase) -> traducción
-_loaded = {}
+# Los modelos traducen frase a frase: varias juntas pueden perder alguna.
+_END = re.compile(r"[.!?…][\"'»”)]*\s+|[。！？]+\s*")
+_SHORTENED = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|Sr|Sra|Prof|St|No|vs|[A-ZÁÉÍÓÚ])|\b[ap]\. ?[ej])\.\s+$")
+_memory = OrderedDict()     # (par, frase) -> traducción
+_loaded = OrderedDict()     # par -> modelo abierto
 _lock = threading.Lock()
 
 
-def folder(target):
-    return data_dir() / "models" / f"opus_{MODELS[target][0]}_{target}"
+class Missing(RuntimeError):
+    """Sin internet no se puede: falta descargar algo o no hay modelo."""
+
+    def __init__(self, languages):
+        names = " y ".join(language.NAMES.get(code, code) for code in languages)
+        super().__init__(f"Para traducir sin internet falta descargar: {names}." if names
+                         else "Ese idioma solo se traduce con internet.")
+
+
+@lru_cache(1)
+def _catalog():
+    return json.loads(CATALOG.read_text(encoding="utf-8"))
+
+
+def packs():
+    """Los idiomas que se pueden descargar, con el español delante. Cada uno
+    va y vuelve del inglés, menos el japonés y el chino, que solo van."""
+    codes = {code for pair in _catalog()["pairs"] for code in pair.split("-")} - {"en"}
+    return sorted(codes, key=lambda code: (code != "es", language.NAMES[code]))
+
+
+def _pairs(code):
+    return [pair for pair in (f"{code}-en", f"en-{code}") if pair in _catalog()["pairs"]]
+
+
+def speaks(target):
+    """¿Se puede traducir a ese idioma, aunque falte descargarlo?"""
+    return target == "en" or f"en-{target}" in _catalog()["pairs"]
+
+
+def size(code):
+    """MB que se descargan para ese idioma."""
+    return round(sum(file["size"] for pair in _pairs(code)
+                     for file in _catalog()["pairs"][pair].values()) / 1e6)
+
+
+def folder(pair):
+    return data_dir() / "models" / "rapida" / pair
 
 
 def supported():
-    return all(importlib.util.find_spec(n) for n in ("ctranslate2", "sentencepiece"))
+    return all(importlib.util.find_spec(n) for n in ("openvino", "sentencepiece"))
+
+
+def _ready(pair):
+    return all((folder(pair) / kind).is_file() for kind in ("model", "vocab"))
+
+
+def downloaded(code):
+    """¿Está ese idioma entero?"""
+    return supported() and bool(_pairs(code)) and all(map(_ready, _pairs(code)))
 
 
 def installed(target):
-    return (target in MODELS and supported()
-            and all((folder(target) / name).is_file() for name in MODELS[target][3]))
+    """¿Se puede traducir a ese idioma, al menos desde alguno?"""
+    if target == "en":
+        return any(map(downloaded, packs()))
+    return speaks(target) and downloaded(target)
 
 
-def download(target, progress=None):
-    """Descarga e instala un sentido. Llamar fuera del hilo de la interfaz."""
-    _source, repo, revision, files = MODELS[target]
-    destination = folder(target)
-    temp = destination.with_name(destination.name + ".tmp")
+def route(source, target):
+    """Los pares por los que hay que pasar."""
+    if source == target:
+        return []
+    return [f"{source}-en"] * (source != "en") + [f"en-{target}"] * (target != "en")
+
+
+def _lacking(source, target):
+    return [code for code in dict.fromkeys((source, target))
+            if code != "en" and not downloaded(code)]
+
+
+def download(code, progress=None):
+    """Descarga e instala un idioma. Llamar fuera del hilo de la interfaz."""
+    wanted = [pair for pair in _pairs(code) if not _ready(pair)]
+    total = sum(file["size"] for pair in wanted for file in _catalog()["pairs"][pair].values())
+    done = 0
+
+    def received(count):
+        nonlocal done
+        done += count
+        if progress:
+            progress(min(99, done * 100 // total))
+
+    for pair in wanted:
+        _download_pair(pair, received)
+    # Los de versiones anteriores de la app (235 MB cada uno) ya no se usan.
+    for old in (data_dir() / "models").glob("opus_*_*"):
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _download_pair(pair, received):
+    destination = folder(pair)
+    temp = destination.with_name(pair + ".tmp")
     shutil.rmtree(temp, ignore_errors=True)
     temp.mkdir(parents=True)
-    done = 0
     try:
-        for name, expected in files.items():
-            request = urllib.request.Request(
-                _URL.format(repo=repo, revision=revision, name=name),
-                headers={"User-Agent": "QuickSnap"})
-            digest = hashlib.sha256()
+        for kind, file in _catalog()["pairs"][pair].items():
+            request = urllib.request.Request(f"{_catalog()['url']}/{file['path']}",
+                                             headers={"User-Agent": "QuickSnap"})
+            digest, unpack = hashlib.sha256(), zlib.decompressobj(31)
             with urllib.request.urlopen(request, timeout=60) as response, \
-                    (temp / name).open("wb") as out:
-                while block := response.read(1 << 20):
-                    out.write(block)
-                    digest.update(block)
-                    done += len(block)
-                    if progress:
-                        progress(min(99, done * 100 // (MODEL_MB * 1024 * 1024)))
-            if digest.hexdigest() != expected:
+                    (temp / kind).open("wb") as out:
+                while block := response.read(1 << 18):
+                    data = unpack.decompress(block)
+                    out.write(data)
+                    digest.update(data)
+                    received(len(block))
+            if digest.hexdigest() != file["sha256"]:
                 raise RuntimeError("El archivo descargado no es el esperado.")
         shutil.rmtree(destination, ignore_errors=True)
         temp.rename(destination)
+    except zlib.error as exc:
+        raise RuntimeError("El archivo descargado no es el esperado.") from exc
     except OSError as exc:
         raise RuntimeError("No se pudo descargar el modelo de traducción.") from exc
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
 
-def _load(target):
-    if target not in _loaded:
-        import ctranslate2
-        import sentencepiece
-        path = folder(target)
-        json.loads((path / "config.json").read_text(encoding="utf-8"))
-        _loaded[target] = (
-            ctranslate2.Translator(str(path), compute_type="int8",
-                                   inter_threads=WORKERS, intra_threads=THREADS),
-            sentencepiece.SentencePieceProcessor(model_file=str(path / "source.spm")),
-            sentencepiece.SentencePieceProcessor(model_file=str(path / "target.spm")))
-    return _loaded[target]
+def _load(pair):
+    if pair not in _loaded:
+        from core import marian
+        _loaded[pair] = marian.Translator(folder(pair) / "model", folder(pair) / "vocab")
+        while len(_loaded) > OPEN:
+            _loaded.popitem(last=False)
+    _loaded.move_to_end(pair)
+    return _loaded[pair]
 
 
-def language_of(line):
-    """"es", "en" o "" si la línea no da pistas suficientes."""
-    words = re.findall(r"[^\W\d_]+", line.lower())
-    spanish = sum(w in _WORDS["es"] for w in words) + len(re.findall("[áéíóúñ¿¡]", line.lower()))
-    english = sum(w in _WORDS["en"] for w in words)
-    if spanish == english:
-        return ""
-    return "es" if spanish > english else "en"
+def warm(target):
+    """Va abriendo el modelo mientras se lee la imagen. Los fallos salen al traducir."""
+    try:
+        # Al inglés se puede llegar desde varios: se abre si solo hay uno.
+        known = [code for code in packs() if downloaded(code)] if target == "en" else []
+        pair = f"en-{target}" if target != "en" else f"{known[0]}-en" if len(known) == 1 else None
+        with _lock:
+            if pair:
+                _load(pair)
+    except Exception:  # noqa: BLE001
+        log.info("Precarga del traductor", exc_info=True)
 
 
-def _pending(lines, target):
-    """Qué líneas hay que pasar por el modelo."""
-    guesses = [language_of(line) for line in lines]
-    source = MODELS[target][0]
-    # Las líneas sin pistas siguen a la mayoría del texto.
-    mostly_done = guesses.count(target) > guesses.count(source)
-    return [bool(re.search(r"[^\W\d_]", line)) and not _PATH.match(line)
-            and guess != target and not (mostly_done and not guess)
-            for line, guess in zip(lines, guesses)]
+def languages_of(texts, target="es"):
+    """El idioma de cada texto de una captura, o "" si no se reconoce."""
+    # Quien descarga un idioma lo usa: ante la duda, uno de esos. Y si pide el
+    # inglés es que lo que tiene delante está en otro; lo normal, en español.
+    known = [code for code in packs() if downloaded(code)]
+    others = () if target != "en" else ("es",) if "es" in known else known
+    found = language.guess(texts, {"en", target, *others}, known)
+    return ["en" if vocabulary.label(text, "es") else "es" if vocabulary.label(text, "en") else code
+            for text, code in zip(texts, found)]
 
 
-def _restore_capitals(text):
-    def capital(match):
-        word = match.group(2)
-        letter = "Í" if word.startswith(("ndice", "tem")) else _CAPITALS[word[0]]
-        return match.group(1) + letter + word
-    return _LOST_CAPITAL.sub(capital, text)
+def _foreign(text):
+    return any(c >= "\u0370" and c.isalpha() for c in text)
 
 
-def _unexplained(tokens):
-    """¿Hay una ficha desconocida que no sea una de esas mayúsculas?"""
-    return any(token == "<unk>" and not _STUB.match("".join(tokens[i + 1:i + 2]).lstrip("▁"))
-               for i, token in enumerate(tokens))
+def knows(texts, target):
+    """¿Están descargados todos los idiomas que hacen falta para esto?"""
+    return installed(target) and all(
+        not _lacking(code, target) if code else not _foreign(text)
+        for text, code in zip(texts, languages_of(texts, target)) if code != target)
 
 
-def _decode(translator, sentences, copy):
-    """Las fichas de cada frase, repartidas entre los trabajadores."""
-    found = [None] * len(sentences)
-    # Las parecidas de largo van juntas, y las largas primero.
-    order = sorted(range(len(sentences)), key=lambda i: -len(sentences[i]))
-    size = min(BATCH, -(-len(order) // WORKERS))
-    running = deque()
-
-    def collect():
-        group, results = running.popleft()
-        for i, result in zip(group, results):
-            found[i] = result.result().hypotheses[0]
-
-    for start in range(0, len(order), size or 1):
-        stopping.check()
-        if len(running) > WORKERS:      # lo ya encargado no se puede cortar
-            collect()
-        group = order[start:start + size]
-        running.append((group, translator.translate_batch(
-            [sentences[i] for i in group], beam_size=BEAMS, replace_unknowns=copy,
-            asynchronous=True)))
-    while running:
-        stopping.check()
-        collect()
-    return found
+def _split(text):
+    """Las frases de un renglón."""
+    found, start = [], 0
+    for match in _END.finditer(text):
+        after = text[match.end():match.end() + 1]
+        if match.group()[0] in "。！？" or (
+                (after.isupper() or after in ("¿", "¡", '"', "'", "«", "“"))
+                and not _SHORTENED.search(text[start:match.end()])):
+            found.append(text[start:match.end()].strip())
+            start = match.end()
+    return [part for part in (*found, text[start:].strip()) if part]
 
 
-def _run(translator, batch):
-    """Las fichas traducidas de cada frase.
+def _tidy(source, result):
+    """Manías de los modelos con los textos sueltos."""
+    for mark, opening in (("?？", "¿"), ("!！", "¡")):
+        if not any(each in source for each in mark):
+            result = result.replace(opening, "")
+    if ":" not in source:       # de los títulos de Wikipedia con que aprendieron
+        result = re.sub(r"^(?:Categoría|Category|Catégorie|Kategorie|Categoria): ?", "", result)
+    first = source[:1]
+    if first.islower() and result[:1].isupper() and not result[1:2].isupper():
+        result = result[:1].lower() + result[1:]
+    elif first.isupper() and result[:1].islower():
+        result = result[:1].upper() + result[1:]
+    return result.strip()
 
-    Copiar del original lo desconocido pone la palabra inglesa delante de
-    «ndice»: solo se hace cuando no es una mayúscula que se sabe reponer.
-    """
-    found = _decode(translator, batch, False)
-    again = [i for i, tokens in enumerate(found) if _unexplained(tokens)]
-    for i, tokens in zip(again, _decode(translator, [batch[i] for i in again], True)):
-        found[i] = tokens
-    return [[t for t in tokens if t != "<unk>"] for tokens in found]
+
+def _label(text, pair):
+    """Los botones y menús conocidos no pasan por el modelo."""
+    return vocabulary.label(text, pair[3:]) if pair in ("en-es", "es-en") else None
 
 
-def _sentences(sentences, target):
+def _sentences(sentences, pair):
     """{frase: traducción}, sin repetir trabajo dentro del texto ni entre capturas."""
+    source, target = pair.split("-")
+    found = {}
     with _lock:
-        translator, source, output = _load(target)
-        new = [s for s in dict.fromkeys(sentences) if (target, s) not in _memory]
-        batch = [source.encode(s, out_type=str) + ["</s>"] for s in new]
-        for sentence, tokens in zip(new, _run(translator, batch)):
-            _memory[target, sentence] = output.decode(tokens)
-        found = {s: _memory[target, s] for s in sentences}
-        for sentence in found:
-            _memory.move_to_end((target, sentence))
+        for sentence in dict.fromkeys(sentences):
+            found[sentence] = _label(sentence, pair) or _memory.get((pair, sentence))
+        new = [sentence for sentence, known in found.items() if not known]
+        if new:
+            plain = [vocabulary.simplify(s, target) if source == "en" else s for s in new]
+            for sentence, result in zip(new, _load(pair).translate(plain)):
+                result = _tidy(sentence, result)
+                if source == "en":
+                    result = vocabulary.repair(sentence, result, target)
+                found[sentence] = _memory[pair, sentence] = result or sentence
+        for sentence in sentences:
+            if (pair, sentence) in _memory:
+                _memory.move_to_end((pair, sentence))
         while len(_memory) > MEMORY:
             _memory.popitem(last=False)
     return found
 
 
-def warm(target):
-    """Va cargando el modelo mientras se lee la imagen. Los fallos salen al traducir."""
-    try:
-        with _lock:
-            _load(target)
-    except Exception:  # noqa: BLE001
-        log.info("Precarga del traductor", exc_info=True)
-
-
-def _finish(source, result, target):
-    """Arreglos sobre lo que devuelve el modelo."""
-    if target == "es":
-        result = _restore_capitals(result)
-    return vocabulary.repair(source, result, target)
-
-
-def translate(text, target="es"):
-    """Traduce conservando las líneas; el origen es el idioma contrario."""
-    original = [line.strip() for line in text.split("\n")]
-    pending = _pending(original, target)
-    if not any(pending):
-        return text
-    bullets = [_BULLET.match(line) for line in original]
-    bare = [line[m.end():] if m else line for line, m in zip(original, bullets)]
-    glossary = _GLOSSARY[target]
-    known = [glossary.get(line.lower()) if wanted else None
-             for line, wanted in zip(bare, pending)]
+def _translate_lines(lines, source, target):
+    """Los renglones de un idioma, ya sin viñetas."""
     # En mayúsculas el modelo se equivoca: se traduce en minúsculas.
-    shouting = [line.isupper() and sum(c.isalpha() for c in line) > 3
-                for line in bare]
-    lines = [_SENTENCE.split(vocabulary.simplify(line.capitalize() if loud else line, target))
-             if wanted and not fixed else []
-             for line, wanted, loud, fixed in zip(bare, pending, shouting, known)]
-    translated = _sentences([s for each in lines for s in each], target) if any(lines) else {}
-    done = []
-    for line, mark, sentences, loud, fixed in zip(original, bullets, lines, shouting, known):
-        if fixed:
-            result = fixed
-        elif sentences:
-            result = _finish(line, " ".join(translated[s] for s in sentences), target)
-        else:
-            done.append(line)
+    loud = [line.isupper() and sum(c.isalpha() for c in line) > 3 for line in lines]
+    found = [line.capitalize() if shouting else line for line, shouting in zip(lines, loud)]
+    for pair in route(source, target):
+        parts = [[line] if _label(line, pair) else _split(line) for line in found]
+        known = _sentences([part for each in parts for part in each], pair)
+        found = [" ".join(known[part] for part in each) for each in parts]
+    return [line.upper() if shouting else line for line, shouting in zip(found, loud)]
+
+
+def translate(text, target="es", source=None):
+    """Traduce conservando los renglones. Lo que ya está en ese idioma se deja.
+
+    Sin `source`, el idioma de cada renglón se averigua. Si falta alguno por
+    descargar se traduce el resto; si no queda nada que se pueda, `Missing`.
+    """
+    lines = [line.strip() for line in text.split("\n")]
+    wanted = [bool(re.search(r"[^\W\d_]", line)) and not _PATH.match(line) for line in lines]
+    guesses = [source] * len(lines) if source else languages_of(lines, target)
+    if not speaks(target):
+        raise Missing([])
+    lacking, groups, stuck = [], {}, False
+    for i, code in enumerate(guesses):
+        if not wanted[i] or code == target:
             continue
-        result = result.upper() if loud else result
-        done.append((mark.group(1) if mark else "") + result)
-    return "\n".join(done)
+        if not code:            # otro alfabeto, o unas letras que no dicen nada
+            stuck = stuck or _foreign(lines[i])
+        elif gap := _lacking(code, target):
+            lacking += gap
+        else:
+            groups.setdefault(code, []).append(i)
+    if not groups:
+        if lacking or stuck:
+            raise Missing(list(dict.fromkeys(lacking)))
+        return text
+    for code, places in groups.items():
+        marks = [_BULLET.match(lines[i]) for i in places]
+        bare = [lines[i][mark.end():] if mark else lines[i] for i, mark in zip(places, marks)]
+        for i, mark, result in zip(places, marks, _translate_lines(bare, code, target)):
+            lines[i] = (mark.group(1) if mark else "") + result
+    return "\n".join(lines)

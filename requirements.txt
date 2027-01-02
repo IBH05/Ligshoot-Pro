@@ -18,8 +18,7 @@ rapidocr>=3.10
 onnxruntime>=1.17
 openvino>=2025.0
 
-# Traducción sin internet
-ctranslate2>=4.5
+# Traducción sin internet (con openvino)
 sentencepiece>=0.2
 
 # Opcionales: requirements-vision.txt y requirements-background.txt

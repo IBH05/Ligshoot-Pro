@@ -19,8 +19,8 @@ import numpy as np  # noqa: E402
 from PyQt6.QtCore import QRectF  # noqa: E402
 from PyQt6.QtGui import QGuiApplication  # noqa: E402
 
-from core import (advanced_translation, azure, image_translation, ocr_engine,  # noqa: E402
-                  offline_translation, privacy, stopping, translator)
+from core import (advanced_translation, azure, image_translation, language, ocr_engine,  # noqa: E402
+                  offline_translation, privacy, stopping)
 from ui import translate_render  # noqa: E402
 from ui.text_layer import TextLayer  # noqa: E402
 
@@ -54,15 +54,16 @@ def _fetch(target):
 
 def _status():
     return {"supported": offline_translation.supported(),
-            "installed": {t: offline_translation.installed(t)
-                          for t in offline_translation.MODELS},
-            "size": offline_translation.MODEL_MB,
+            "languages": [{"code": code, "name": language.NAMES[code],
+                           "size": offline_translation.size(code),
+                           "installed": offline_translation.downloaded(code)}
+                          for code in offline_translation.packs()],
             "advanced": advanced_translation.status(), **_download}
 
 
 def _start_download(target):
-    if target != "advanced" and target not in offline_translation.MODELS:
-        raise ValueError("Solo hay modelos para inglés y español")
+    if target != "advanced" and target not in offline_translation.packs():
+        raise ValueError("De ese idioma no hay modelo")
     if target == "advanced" and not advanced_translation.supported():
         raise ValueError("La traducción avanzada necesita Windows de 64 bits")
     if _download["target"] is None:     # una descarga cada vez
@@ -158,17 +159,10 @@ class Progress:
         self.shown, self.last = image, time.monotonic()
 
 
-def _quick_knows(texts, target):
-    """¿Puede con todo esto la traducción rápida de este equipo?"""
-    return (target in offline_translation.MODELS and offline_translation.installed(target)
-            and all(advanced_translation.language_of(text) in ("es", "en", "")
-                    and not translator.foreign(text) for text in texts))
-
-
 def _better_quick(text, target):
-    """De español a inglés, OPUS-MT acierta más que Hy-MT3 y es inmediato."""
+    """De español a inglés, la rápida acierta lo mismo que Hy-MT3 y es inmediata."""
     return (target == "en" and advanced_translation.language_of(text) == "es"
-            and offline_translation.installed("en"))
+            and offline_translation.downloaded("es"))
 
 
 def _advanced(texts, target, offline, notices, advance=None, drafted=False):
@@ -180,7 +174,7 @@ def _advanced(texts, target, offline, notices, advance=None, drafted=False):
     for i, text in enumerate(texts):
         stopping.check()
         if _better_quick(text, target):
-            results[i] = offline_translation.translate(text, "en")
+            results[i] = offline_translation.translate(text, "en", "es")
             if advance:
                 advance(i, results[i])
     rest = [i for i, result in enumerate(results) if result is None]
@@ -220,7 +214,7 @@ def _translate(blocks, target, offline, cloud, notices, advanced=False, progress
         texts = [b.text for b in blocks if image_translation.translatable(b.text)]
         seconds = advanced_translation.estimate(
             [text for text in texts if not _better_quick(text, target)], target)
-        local, draft = _quick_knows(texts, target), []
+        local, draft = offline_translation.knows(texts, target), []
         # Primero la rápida, para tener algo enseguida. Solo la de este equipo:
         # quien eligió la avanzada no espera que su texto salga a internet.
         if local and progress and seconds > DRAFT_SECONDS:

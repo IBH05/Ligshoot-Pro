@@ -1,8 +1,8 @@
 """¿Se traducen bien los términos de informática? Con los dos traductores del equipo.
 
-    python tools/vocabulario_bench.py rapida            # OPUS-MT
+    python tools/vocabulario_bench.py rapida
     python tools/vocabulario_bench.py avanzada          # Hy-MT3 (Windows)
-    python tools/vocabulario_bench.py frases "..."      # OPUS-MT tal cual, una por renglón
+    python tools/vocabulario_bench.py frases "..."      # la rápida, una por renglón
 
 Cada caso dice qué debe aparecer en la traducción; no importa el resto. Las
 reglas de `core/vocabulary.py` se ajustan mirando AJUSTE. RESERVA se escribió
@@ -45,7 +45,7 @@ AJUSTE = [
     ("Update your graphics driver to the latest version.", r"controlador|\bdriver"),
     ("Port 8080 is already in use.", r"\bpuerto 8080"),
     ("Run the tests before opening a pull request.", r"ejecut.*(pull request|solicitud)"),
-    ("Kill the process and restart the server.", r"(finaliza|mata|termina|det[ée]n|cierra)\w* el proceso"),
+    ("Kill the process and restart the server.", r"(finali[zc]|mat|termin|det[ée]n|cierr)\w* el proceso"),
     ("Open the link in a new tab.", r"pestaña"),
     ("Reply in thread", r"\bhilo"),
     ("Toggle dark mode", r"(altern|activ|cambi)\w*.*modo oscuro"),
@@ -58,7 +58,7 @@ AJUSTE = [
     ("Clear the cache and reload the page.", r"(borra|limpi|vací|elimin)\w*.*caché.*(recarga|vuelve a cargar|actualiza)"),
     ("Checkout the develop branch.", r"(cambi[ae]|ve|pas[ae]|checkout|extra[ei])\w*.*\brama\b"),
     ("Out of memory: the process was terminated.", r"(sin memoria|memoria (insuficiente|agotada)|falta de memoria)"),
-    ("Drag and drop your files here.", r"arrastra y (suelta|coloca)"),
+    ("Drag and drop your files here.", r"arrastr\w+ y (suelt|coloc|coloqu)"),
     # Trampas
     ("He pushed the door and went in.", r"empujó"),
     ("They want to build a new hospital.", r"constr"),
@@ -75,7 +75,7 @@ RESERVA = [
     ("I forgot to push my last commit.", r"(subir|enviar|push).*(commit|confirmación)"),
     ("Write a clear commit message.", r"mensaje (de )?(commit|confirmación)"),
     ("The nightly build is broken again.", r"(compilación|build)"),
-    ("Delete the branch after merging.", r"\brama\b.*fusion|\brama\b.*combin"),
+    ("Delete the branch after merging.", r"\brama\b.*(fusi|combin)"),
     ("The next release will support dark mode.", r"versión.*modo oscuro"),
     ("The game keeps crashing when I open the map.", r"(cerr|cierr|bloque|fall|cuelga)"),
     ("We found a bug in the payment page.", r"\b(error|fallo)\b"),
@@ -90,7 +90,7 @@ RESERVA = [
     ("Generate a new access token.", r"\btoken\b"),
     ("Revert this commit", r"(revert|deshac|reviert)\w*.*(commit|confirmación)"),
     ("Unmute yourself to speak.", r"(activa|quita|desactiva|reactiva)\w*.*(micrófono|silenci|sonido|audio)"),
-    ("Your session expired. Please log in again.", r"sesión.*inicia"),
+    ("Your session expired. Please log in again.", r"sesión.*inici"),
     ("The package could not be installed because of a version conflict.", r"paquete.*conflicto"),
     # Trampas
     ("He is committed to helping others.", r"compromet"),

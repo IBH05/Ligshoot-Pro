@@ -77,8 +77,10 @@
 }
 .offline > * + * { margin-top: 10px; }
 .offline > b { display: block; font-size: 15px; font-weight: 640; }
-.offline > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
+.offline > div, .quick > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
 .offline em, .offline small { font-style: normal; color: var(--muted); }
-.offline > small { display: block; font-size: 11.5px; }
+.quick > * + * { margin-top: 6px; }
+.quick select, .offline .advanced select { min-width: 0; flex: 1; }
+.offline > small, .quick small { display: block; font-size: 11.5px; }
 .offline .advanced { padding-bottom: 14px; border-bottom: 0.5px solid var(--line); }
 .offline > label { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 14px; align-items: center; }

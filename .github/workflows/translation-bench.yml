@@ -5,9 +5,12 @@ on:
   push:
     paths:
       - tools/translation_bench.py
-      - tools/translation_ajustes.py
       - tools/interfaz_bench.py
       - core/offline_translation.py
+      - core/marian.py
+      - core/language.py
+      - core/vocabulary.py
+      - core/models/idiomas*
       - .github/workflows/translation-bench.yml
 
 permissions:
@@ -27,5 +30,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python tools/translation_bench.py
-      - run: python tools/translation_ajustes.py
       - run: python tools/interfaz_bench.py
+      - run: python tools/interfaz_bench.py fr
+      - run: python tools/vocabulario_bench.py rapida
+      - run: python tools/translation_dificil.py actual

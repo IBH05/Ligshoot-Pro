@@ -109,7 +109,7 @@ def main():
 
     text = translate("primera traducción")
     print("     ", text)
-    # Sin OPUS-MT descargado ni internet, solo puede haberla hecho el modelo.
+    # Sin la rápida descargada ni internet, solo puede haberla hecho el modelo.
     check(all(word in text.lower() for word in ("jardín", "paciente", "datos")), "traduce sin internet")
     translate("otro idioma, con el modelo ya abierto", "fr")
     check(partials, "va enseñando los párrafos")
@@ -137,7 +137,7 @@ def main():
     check(ask({"cmd": "download", "target": "es"})["ok"], "empieza la descarga de la rápida")
     while (state := ask({"cmd": "status"}))["target"]:
         time.sleep(1)
-    check(state["installed"]["es"], f"la rápida está descargada {state['error']}")
+    check(any(each["code"] == "es" and each["installed"] for each in state["languages"]), f"la rápida está descargada {state['error']}")
     page = picture(SCREEN)
     for turn in ("recién descargada", "con todo abierto"):
         if turn == "con todo abierto":

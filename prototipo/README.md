@@ -188,8 +188,22 @@ lo escribe traducido sobre el original. Lo hace el OCR y el traductor de la app 
 en un proceso aparte (`motor/`) que se cierra tras 5 minutos sin uso para soltar la memoria. Lo censurado no se lee ni se envía. La traducción en
 línea manda el texto a Google. **Censurar** (`Ctrl+H`) tapa correos, teléfonos, tarjetas
 y claves que reconozca: es una ayuda, revisa que no falte nada. En **Traductor…** se
-descarga el traductor inglés ⇄ español (235 MB por sentido, compartido con la app
-actual), que actúa si la línea falla, o siempre.
+descargan idiomas para la traducción rápida, que actúa si la línea falla, o siempre.
+
+### Traducción rápida (sin internet)
+
+Cada idioma ocupa unos 50 MB (se comparten con la app actual) y va y vuelve del inglés; con dos
+descargados se traduce entre ellos, pasando por el inglés. Hay 22: alemán, catalán, checo, chino,
+danés, español, euskera, finés, francés, gallego, húngaro, italiano, japonés, neerlandés, noruego,
+polaco, portugués, rumano, ruso, sueco, turco y ucraniano. Al chino y al japonés no traduce, solo
+desde ellos. El idioma de cada párrafo se averigua en tu equipo mirando toda la captura; si falta
+alguno por descargar, ese párrafo se queda como está y se dice cuál es.
+
+Son los modelos de Firefox Translations (Mozilla, MPL 2.0), que se bajan de su almacén con la
+huella de cada archivo fijada en `core/models/idiomas.json`. Los hace funcionar un motor propio,
+`core/marian.py`, sobre OpenVINO. Se miden con `tools/interfaz_bench.py` (2.347 textos de
+programas libres traducidos por personas), `tools/translation_bench.py` y
+`tools/translation_dificil.py`.
 
 ### Traducción avanzada (opcional, gratis)
 
@@ -198,16 +212,16 @@ Hy-MT3 1.8B, un modelo que traduce con más naturalidad y sin límites. Todo ocu
 equipo, tengas internet o no; el texto no sale. El orden al traducir es:
 
 1. Azure, si lo configuraste y no marcaste «siempre sin internet».
-2. La avanzada, si está descargada y encendida. Entre inglés y español, si también tienes la
-   rápida, va **en dos pasos**: primero se ve la rápida, entera, y cada párrafo se cambia por el
+2. La avanzada, si está descargada y encendida. Si también tienes la rápida en los idiomas que
+   hacen falta, va **en dos pasos**: primero se ve la rápida, entera, y cada párrafo se cambia por el
    de la avanzada en cuanto está. En **Automático** (lo normal) calcula, con la velocidad medida
-   en tu equipo, cuánto tardaría: si pasa de un minuto se queda la rápida. En los demás idiomas,
+   en tu equipo, cuánto tardaría: si pasa de un minuto se queda la rápida. Con otros idiomas,
    o sin la rápida, si pasa de unos 12 s usa Google en línea (salvo con «siempre sin
    internet»). Con **Siempre** no sale nada más que lo que la avanzada no pueda.
 3. La de siempre: Google en línea, o la rápida sin internet. También hace lo que la
    avanzada no pueda, y se avisa.
 
-De español a inglés usa la rápida si la tienes: acierta más y es inmediata.
+De español a inglés usa la rápida si la tienes: acierta lo mismo y es inmediata.
 
 | Memoria del equipo | Modelo | Descarga | Memoria al traducir |
 |---|---|---|---|

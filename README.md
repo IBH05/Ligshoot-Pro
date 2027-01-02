@@ -107,9 +107,11 @@ Guardar crea una copia `_editada`; **la captura original no se sobrescribe**.
 
 - **OCR preciso** (predeterminado): PP-OCRv6 con OpenVINO, local (latinos, chino y japonés; los
   modelos vienen incluidos). Para otros alfabetos, elige un idioma en Ajustes (usa el de Windows).
-- **Traducción**: servicios no oficiales de Google. En Ajustes puedes descargar un
-  dos modelos locales OPUS-MT *tc-big* de Helsinki-NLP (CC-BY-4.0), inglés ⇄
-  español, de 235 MB cada uno, que actúan si la línea falla, o siempre.
+- **Traducción**: servicio no oficial de Google. En Ajustes puedes descargar idiomas para
+  traducir en tu equipo (unos 50 MB cada uno, 22 idiomas), que actúan si la línea falla, o
+  siempre. Son los modelos de Firefox Translations, de Mozilla (MPL 2.0), sobre un motor
+  propio (`core/marian.py`). Del francés al español hacen falta los dos idiomas: todo pasa
+  por el inglés.
 - **Lens**: no tiene API oficial; puede dejar de funcionar si Google lo cambia.
 - **Analizar** lee códigos QR. Para reconocer objetos:
   `pip install -r requirements-vision.txt` (descarga grande).
